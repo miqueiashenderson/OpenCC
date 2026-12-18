@@ -1087,6 +1087,20 @@ html[data-theme="dark"] .theme-icon-sun {
 }
 
 /* Result card */
+.unpublished-section {
+  margin-top: 24px;
+  padding: 14px 16px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.unpublished-section-title {
+  margin: 0 0 10px;
+  font-size: 0.95rem;
+  color: var(--ink-muted);
+}
+
 .result-card {
   position: relative;
   padding: 22px 24px;

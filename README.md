@@ -169,6 +169,7 @@ Detalhes da integração:
 - Os campos Atom são convertidos para o mesmo formato de `work` usado pelos cards, incluindo resumo, autores, DOI, categoria principal e link do PDF.
 - O proxy cacheia a resposta por 24 horas e limita `max_results` a 2000, conforme recomendado pelo arXiv.
 - A aba **Mais citados** está desabilitada: as fontes mescladas não têm contagem de citações unificada.
+- Artigos sem data de publicação definida (pré-publicação no arXiv, `publication_date` vazio/nulo no OpenAlex) são exibidos em uma seção separada **"Sem data de publicação"**, após as publicações.
 
 ### Autores clicáveis
 

@@ -624,3 +624,30 @@ test("buildAuthorsHtml gera botões clicáveis e escapa o nome do autor", functi
   assert.match(html, /data-author-id=""/);
 });
 
+test("splitWorksByDate separa artigos sem data de publicação", function () {
+  const works = [
+    { display_name: "Com data", publication_date: "2025-01-01" },
+    { display_name: "Sem data", publication_year: null },
+    { display_name: "Outro com data", publication_date: "2024-05-05" }
+  ];
+  const split = core.splitWorksByDate(works);
+
+  assert.equal(split.published.length, 2);
+  assert.equal(split.unpublished.length, 1);
+  assert.equal(split.unpublished[0].display_name, "Sem data");
+  assert.equal(works[0].display_name, "Com data");
+});
+
+test("buildWorksHtmlWithDateSplit coloca os artigos sem data em seção separada", function () {
+  const works = [
+    { display_name: "Com data", publication_date: "2025-01-01", id: "https://openalex.org/W1" },
+    { display_name: "Sem data", id: "https://arxiv.org/abs/2611.00001" }
+  ];
+  const html = core.buildWorksHtmlWithDateSplit(works, 0);
+
+  assert.ok(html.indexOf("Sem data de publicação") >= 0);
+  assert.ok(html.indexOf("unpublished-section") >= 0);
+  assert.ok(html.indexOf("Com data") >= 0);
+  assert.ok(html.indexOf("Sem data") >= 0);
+  assert.ok(html.indexOf("Com data") < html.indexOf("Sem data de publicação"));
+});

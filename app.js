@@ -2729,13 +2729,48 @@ function renderSavedEmpty() {
     "</div>";
 }
 
+function splitWorksByDate(works) {
+  let published = [];
+  let unpublished = [];
+  let index = 0;
+
+  while (index < works.length) {
+    if (getWorkSortDate(works[index]) === "") {
+      unpublished.push(works[index]);
+    } else {
+      published.push(works[index]);
+    }
+    index = index + 1;
+  }
+
+  return { published: published, unpublished: unpublished };
+}
+
+function buildUnpublishedSection() {
+  return '<section class="unpublished-section" aria-label="Sem data de publicação">' +
+    '<h4 class="unpublished-section-title">Sem data de publicação</h4>' +
+  "</section>";
+}
+
+function buildWorksHtmlWithDateSplit(works, startIndex) {
+  const split = splitWorksByDate(works);
+  let html = buildWorkCardsHtml(split.published, startIndex);
+
+  if (split.unpublished.length > 0) {
+    html = html + buildUnpublishedSection();
+    html = html + buildWorkCardsHtml(split.unpublished, startIndex + split.published.length);
+  }
+
+  return html;
+}
+
 function renderResults(works) {
   const elements = getElements();
 
   elements.statusBanner.className = "status-banner";
   elements.statusBanner.textContent = "";
   elements.resultsList.className = "results-list";
-  elements.resultsList.innerHTML = buildWorkCardsHtml(works, 0);
+  elements.resultsList.innerHTML = buildWorksHtmlWithDateSplit(works, 0);
   observeOgImages();
 }
 
@@ -2743,7 +2778,7 @@ function appendResults(works, startIndex) {
   const elements = getElements();
 
   elements.resultsList.classList.remove("is-updating");
-  elements.resultsList.insertAdjacentHTML("beforeend", buildWorkCardsHtml(works, startIndex));
+  elements.resultsList.insertAdjacentHTML("beforeend", buildWorksHtmlWithDateSplit(works, startIndex));
   observeOgImages();
 }
 
@@ -4624,6 +4659,8 @@ if (typeof module !== "undefined" && module.exports) {
     getWorkSortDate,
     sortMergedWorks,
     mergeWorks,
+    splitWorksByDate,
+    buildWorksHtmlWithDateSplit,
     getMergedTotal,
     getWorkLink,
     getOaInfo,
