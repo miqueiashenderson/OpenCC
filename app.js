@@ -1,0 +1,2126 @@
+const API_BASE = "https://api.openalex.org/works";
+const CS_FIELD_ID = 17;
+const PER_PAGE = 10;
+const MIN_YEAR = 1900;
+const MAX_PAGINATION_RESULTS = 10000;
+const REQUEST_TIMEOUT_MS = 15000;
+const SEARCH_DEBOUNCE_MS = 450;
+const CACHE_LIMIT = 30;
+const OPENALEX_MAILTO = "";
+
+const FEED_TABS = ["for-you", "recent", "cited", "saved"];
+
+const STORAGE_KEYS = {
+  saved: "opencc.saved.works.v1",
+  read: "opencc.read.ids.v1",
+  preferences: "opencc.preferences.v1"
+};
+
+const SUBFIELD_NAMES = {
+  "1702": "Inteligência Artificial",
+  "1703": "Teoria Computacional e Matemática",
+  "1704": "Computação Gráfica e CAD",
+  "1705": "Redes e Comunicações",
+  "1706": "Aplicações em Ciência da Computação",
+  "1707": "Visão Computacional e Reconhecimento de Padrões",
+  "1708": "Hardware e Arquitetura",
+  "1709": "Interação Humano-Computador",
+  "1710": "Sistemas de Informação",
+  "1711": "Processamento de Sinais",
+  "1712": "Engenharia de Software"
+};
+
+const appState = {
+  activeTab: "for-you",
+  lastRequestId: 0,
+  debounceTimerId: null,
+  activeController: null,
+  isLoading: false,
+  hasCompletedSearch: false,
+  nextCursor: "",
+  pendingRetry: "",
+  feedWorks: [],
+  worksById: new Map(),
+  savedWorks: new Map(),
+  readIds: new Set(),
+  preferredSubfields: [],
+  cache: new Map(),
+  loadMoreObserver: null,
+  toastTimerId: null
+};
+
+let cachedElements = null;
+
+function getElements() {
+  if (cachedElements === null) {
+    cachedElements = {
+      form: document.getElementById("search-form"),
+      queryInput: document.getElementById("query-input"),
+      subfieldSelect: document.getElementById("subfield-select"),
+      fromYearInput: document.getElementById("from-year-input"),
+      fromYearError: document.getElementById("from-year-error"),
+      oaOnlyInput: document.getElementById("oa-only"),
+      searchBtn: document.getElementById("search-btn"),
+      clearBtn: document.getElementById("clear-btn"),
+      feedTabs: document.querySelectorAll(".feed-tab"),
+      savedTools: document.getElementById("saved-tools"),
+      exportSavedBtn: document.getElementById("export-saved-btn"),
+      importSavedInput: document.getElementById("import-saved-input"),
+      preferencesPanel: document.getElementById("preferences-panel"),
+      preferencesToggle: document.getElementById("preferences-toggle"),
+      preferencesBody: document.getElementById("preferences-body"),
+      preferencesStatus: document.getElementById("preferences-status"),
+      preferenceChips: document.getElementById("preference-chips"),
+      clearPreferencesBtn: document.getElementById("clear-preferences-btn"),
+      resultsSection: document.getElementById("results-section"),
+      resultsTitle: document.getElementById("results-title"),
+      resultsMeta: document.getElementById("results-meta"),
+      statusBanner: document.getElementById("status-banner"),
+      resultsList: document.getElementById("results-list"),
+      loadMoreBar: document.getElementById("load-more-bar"),
+      loadMoreBtn: document.getElementById("load-more-btn"),
+      feedSentinel: document.getElementById("feed-sentinel"),
+      feedEnd: document.getElementById("feed-end"),
+      toast: document.getElementById("toast"),
+      hintChips: document.querySelectorAll(".hint-chip")
+    };
+  }
+  return cachedElements;
+}
+
+function escapeHtml(value) {
+  let result = "";
+
+  if (value !== null && value !== undefined) {
+    result = String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  return result;
+}
+
+function formatNumber(value) {
+  let result = "0";
+
+  if (typeof value === "number" && Number.isFinite(value)) {
+    result = value.toLocaleString("pt-BR");
+  }
+
+  return result;
+}
+
+function normalizeText(value) {
+  let result = "";
+
+  if (value !== null && value !== undefined) {
+    result = String(value).trim();
+  }
+
+  return result;
+}
+
+function sanitizeUrl(value) {
+  let result = "";
+  const text = normalizeText(value);
+
+  if (text !== "") {
+    try {
+      const parsed = new URL(text);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+        result = parsed.href;
+      }
+    } catch (error) {
+      result = "";
+    }
+  }
+
+  return result;
+}
+
+function parseFromYear(value) {
+  let result = "";
+  const text = normalizeText(value);
+  const currentYear = new Date().getFullYear();
+
+  if (/^\d{4}$/.test(text) === true) {
+    const year = Number(text);
+    if (year >= MIN_YEAR && year <= currentYear) {
+      result = String(year);
+    }
+  }
+
+  return result;
+}
+
+function validateFromYear(value) {
+  let result = {
+    isValid: true,
+    year: "",
+    message: ""
+  };
+  const text = normalizeText(value);
+
+  if (text !== "") {
+    const year = parseFromYear(text);
+    if (year === "") {
+      const currentYear = new Date().getFullYear();
+      result = {
+        isValid: false,
+        year: "",
+        message: "Informe um ano entre " + String(MIN_YEAR) + " e " + String(currentYear) + "."
+      };
+    } else {
+      result = {
+        isValid: true,
+        year: year,
+        message: ""
+      };
+    }
+  }
+
+  return result;
+}
+
+function getSortForTab(tab, query) {
+  let result = "cited_by_count:desc";
+
+  if (tab === "recent") {
+    result = "publication_date:desc";
+  } else if (tab === "for-you") {
+    if (query !== "") {
+      result = "relevance_score:desc";
+    } else {
+      result = "publication_date:desc";
+    }
+  }
+
+  return result;
+}
+
+function readFormState(cursorValue) {
+  const elements = getElements();
+  const yearValidation = validateFromYear(elements.fromYearInput.value);
+  const query = normalizeText(elements.queryInput.value);
+  const state = {
+    query: query,
+    subfield: elements.subfieldSelect.value,
+    sort: getSortForTab(appState.activeTab, query),
+    fromYear: yearValidation.year,
+    oaOnly: elements.oaOnlyInput.checked,
+    page: 1,
+    cursor: cursorValue,
+    tab: appState.activeTab,
+    preferredSubfields: []
+  };
+
+  if (appState.activeTab === "for-you") {
+    state.preferredSubfields = appState.preferredSubfields.slice();
+  }
+
+  return state;
+}
+
+function buildApiUrl(formState) {
+  const params = new URLSearchParams();
+  const filters = [];
+  let sortValue = formState.sort;
+  let url = "";
+
+  if (formState.subfield !== "") {
+    filters.push("primary_topic.subfield.id:subfields/" + formState.subfield);
+  } else {
+    let preferredSubfields = [];
+    if (Array.isArray(formState.preferredSubfields) === true) {
+      preferredSubfields = formState.preferredSubfields;
+    }
+    if (preferredSubfields.length > 0) {
+      const parts = [];
+      let index = 0;
+      while (index < preferredSubfields.length) {
+        parts.push("subfields/" + preferredSubfields[index]);
+        index = index + 1;
+      }
+      filters.push("primary_topic.subfield.id:" + parts.join("|"));
+    } else {
+      filters.push("primary_topic.field.id:" + CS_FIELD_ID);
+    }
+  }
+
+  if (formState.fromYear !== "") {
+    filters.push("from_publication_date:" + formState.fromYear + "-01-01");
+  }
+
+  if (formState.oaOnly === true) {
+    filters.push("open_access.is_oa:true");
+  }
+
+  params.set("filter", filters.join(","));
+
+  if (formState.query !== "") {
+    params.set("search", formState.query);
+  }
+
+  if (formState.query === "" && sortValue === "relevance_score:desc") {
+    sortValue = "cited_by_count:desc";
+  }
+
+  params.set("sort", sortValue);
+  params.set("per-page", String(PER_PAGE));
+  if (formState.cursor !== undefined && formState.cursor !== null) {
+    params.set("cursor", String(formState.cursor));
+  } else {
+    params.set("page", String(formState.page));
+  }
+  params.set("select", [
+    "id",
+    "display_name",
+    "publication_year",
+    "publication_date",
+    "cited_by_count",
+    "open_access",
+    "primary_location",
+    "best_oa_location",
+    "authorships",
+    "primary_topic",
+    "topics",
+    "doi",
+    "type",
+    "abstract_inverted_index"
+  ].join(","));
+
+  if (OPENALEX_MAILTO !== "") {
+    params.set("mailto", OPENALEX_MAILTO);
+  }
+
+  url = API_BASE + "?" + params.toString();
+  return url;
+}
+
+function getWorkLink(work) {
+  let result = "";
+
+  if (work.doi !== null && work.doi !== undefined && work.doi !== "") {
+    result = work.doi;
+  } else {
+    if (work.primary_location !== null && work.primary_location !== undefined && work.primary_location.landing_page_url) {
+      result = work.primary_location.landing_page_url;
+    } else {
+      result = work.id;
+    }
+  }
+
+  return result;
+}
+
+function getOaInfo(work) {
+  const info = {
+    isOpen: false,
+    label: "Acesso fechado",
+    url: ""
+  };
+
+  if (work.open_access !== null && work.open_access !== undefined) {
+    if (work.open_access.is_oa === true) {
+      info.isOpen = true;
+      info.label = "Acesso aberto";
+      if (work.open_access.oa_url !== null && work.open_access.oa_url !== undefined && work.open_access.oa_url !== "") {
+        info.url = sanitizeUrl(work.open_access.oa_url);
+      }
+    }
+  }
+
+  if (info.isOpen === true && info.url === "" && work.best_oa_location !== null && work.best_oa_location !== undefined) {
+    if (work.best_oa_location.landing_page_url !== null && work.best_oa_location.landing_page_url !== undefined) {
+      info.url = sanitizeUrl(work.best_oa_location.landing_page_url);
+    }
+    if (info.url === "" && work.best_oa_location.pdf_url !== null && work.best_oa_location.pdf_url !== undefined) {
+      info.url = sanitizeUrl(work.best_oa_location.pdf_url);
+    }
+  }
+
+  return info;
+}
+
+function formatAuthors(authorships) {
+  let result = "Autores não informados";
+
+  if (Array.isArray(authorships) && authorships.length > 0) {
+    const names = [];
+    const maxAuthors = 4;
+    let index = 0;
+    let limit = authorships.length;
+
+    if (limit > maxAuthors) {
+      limit = maxAuthors;
+    }
+
+    while (index < limit) {
+      const authorship = authorships[index];
+      let name = "";
+      if (authorship !== null && authorship !== undefined && authorship.author !== null && authorship.author !== undefined) {
+        if (authorship.author.display_name !== null && authorship.author.display_name !== undefined) {
+          name = authorship.author.display_name;
+        }
+      }
+      if (name !== "") {
+        names.push(name);
+      }
+      index = index + 1;
+    }
+
+    if (names.length > 0) {
+      result = names.join(", ");
+      if (authorships.length > maxAuthors) {
+        const remaining = authorships.length - maxAuthors;
+        result = result + " +" + String(remaining);
+      }
+    }
+  }
+
+  return result;
+}
+
+function getVenueName(work) {
+  let result = "Fonte não informada";
+
+  if (work.primary_location !== null && work.primary_location !== undefined) {
+    if (work.primary_location.source !== null && work.primary_location.source !== undefined) {
+      if (work.primary_location.source.display_name !== null && work.primary_location.source.display_name !== undefined && work.primary_location.source.display_name !== "") {
+        result = work.primary_location.source.display_name;
+      }
+    }
+  }
+
+  return result;
+}
+
+function getTopicTags(work) {
+  const tags = [];
+  let primarySubfieldId = "";
+
+  if (work.primary_topic !== null && work.primary_topic !== undefined) {
+    if (work.primary_topic.subfield !== null && work.primary_topic.subfield !== undefined) {
+      if (work.primary_topic.subfield.display_name !== null && work.primary_topic.subfield.display_name !== undefined) {
+        tags.push({
+          label: work.primary_topic.subfield.display_name,
+          kind: "subfield"
+        });
+        if (work.primary_topic.subfield.id !== null && work.primary_topic.subfield.id !== undefined) {
+          primarySubfieldId = work.primary_topic.subfield.id;
+        }
+      }
+    }
+  }
+
+  if (Array.isArray(work.topics) === true) {
+    let index = 0;
+    const maxTopics = 2;
+    let added = 0;
+    while (index < work.topics.length && added < maxTopics) {
+      const topic = work.topics[index];
+      let topicLabel = "";
+      let topicSubfieldId = "";
+      let shouldAdd = false;
+
+      if (topic !== null && topic !== undefined) {
+        if (topic.display_name !== null && topic.display_name !== undefined) {
+          topicLabel = topic.display_name;
+        }
+        if (topic.subfield !== null && topic.subfield !== undefined && topic.subfield.id !== null && topic.subfield.id !== undefined) {
+          topicSubfieldId = topic.subfield.id;
+        }
+      }
+
+      if (topicLabel !== "") {
+        if (topicSubfieldId !== primarySubfieldId) {
+          shouldAdd = true;
+        } else {
+          if (tags.length === 0) {
+            shouldAdd = true;
+          }
+        }
+      }
+
+      if (shouldAdd === true) {
+        let alreadyExists = false;
+        let tagIndex = 0;
+        while (tagIndex < tags.length && alreadyExists === false) {
+          if (tags[tagIndex].label === topicLabel) {
+            alreadyExists = true;
+          }
+          tagIndex = tagIndex + 1;
+        }
+        if (alreadyExists === false) {
+          tags.push({
+            label: topicLabel,
+            kind: "topic"
+          });
+          added = added + 1;
+        }
+      }
+
+      index = index + 1;
+    }
+  }
+
+  return tags;
+}
+
+function buildAbstractText(invertedIndex) {
+  let result = "";
+
+  if (invertedIndex !== null && invertedIndex !== undefined && typeof invertedIndex === "object" && Array.isArray(invertedIndex) === false) {
+    const words = Object.keys(invertedIndex);
+    const positionedWords = [];
+    let wordIndex = 0;
+
+    while (wordIndex < words.length) {
+      const word = words[wordIndex];
+      const positions = invertedIndex[word];
+      if (Array.isArray(positions) === true) {
+        let positionIndex = 0;
+        while (positionIndex < positions.length) {
+          positionedWords.push({
+            word: word,
+            position: positions[positionIndex]
+          });
+          positionIndex = positionIndex + 1;
+        }
+      }
+      wordIndex = wordIndex + 1;
+    }
+
+    positionedWords.sort(function (first, second) {
+      return first.position - second.position;
+    });
+
+    if (positionedWords.length > 0) {
+      const parts = [];
+      let index = 0;
+      while (index < positionedWords.length) {
+        parts.push(positionedWords[index].word);
+        index = index + 1;
+      }
+      result = parts.join(" ");
+    }
+  }
+
+  return result;
+}
+
+function getSubfieldNumericId(subfieldId) {
+  let result = "";
+  const text = normalizeText(subfieldId);
+  const match = text.match(/(\d+)$/);
+
+  if (match !== null) {
+    result = match[1];
+  }
+
+  return result;
+}
+
+function workMatchesPreferences(work, preferredSubfieldIds) {
+  let result = false;
+
+  if (Array.isArray(preferredSubfieldIds) === true && preferredSubfieldIds.length > 0) {
+    if (work.primary_topic !== null && work.primary_topic !== undefined && work.primary_topic.subfield !== null && work.primary_topic.subfield !== undefined) {
+      const primaryId = getSubfieldNumericId(work.primary_topic.subfield.id);
+      if (preferredSubfieldIds.includes(primaryId) === true) {
+        result = true;
+      }
+    }
+
+    if (result === false && Array.isArray(work.topics) === true) {
+      let index = 0;
+      while (index < work.topics.length && result === false) {
+        const topic = work.topics[index];
+        if (topic !== null && topic !== undefined && topic.subfield !== null && topic.subfield !== undefined) {
+          const topicId = getSubfieldNumericId(topic.subfield.id);
+          if (preferredSubfieldIds.includes(topicId) === true) {
+            result = true;
+          }
+        }
+        index = index + 1;
+      }
+    }
+  }
+
+  return result;
+}
+
+function scoreWork(work, preferredSubfieldIds) {
+  let score = 0;
+  const currentYear = new Date().getFullYear();
+  let year = currentYear;
+  let citations = 0;
+  let age = 0;
+
+  if (typeof work.publication_year === "number" && Number.isFinite(work.publication_year) === true) {
+    year = work.publication_year;
+  }
+  if (typeof work.cited_by_count === "number" && Number.isFinite(work.cited_by_count) === true) {
+    citations = work.cited_by_count;
+  }
+
+  age = currentYear - year;
+  if (age < 0) {
+    age = 0;
+  }
+
+  score = score + Math.log10(citations + 1) * 4;
+  if (age <= 5) {
+    score = score + (5 - age) * 0.8;
+  } else if (age <= 10) {
+    score = score + (10 - age) * 0.2;
+  }
+
+  if (workMatchesPreferences(work, preferredSubfieldIds) === true) {
+    score = score + 10;
+  }
+
+  if (work.open_access !== null && work.open_access !== undefined && work.open_access.is_oa === true) {
+    score = score + 1;
+  }
+
+  return score;
+}
+
+function sortWorksForYou(works, preferredSubfieldIds) {
+  const sorted = works.slice();
+
+  sorted.sort(function (first, second) {
+    const secondScore = scoreWork(second, preferredSubfieldIds);
+    const firstScore = scoreWork(first, preferredSubfieldIds);
+    let difference = secondScore - firstScore;
+
+    if (difference === 0) {
+      let secondCitations = 0;
+      let firstCitations = 0;
+      if (typeof second.cited_by_count === "number") {
+        secondCitations = second.cited_by_count;
+      }
+      if (typeof first.cited_by_count === "number") {
+        firstCitations = first.cited_by_count;
+      }
+      difference = secondCitations - firstCitations;
+    }
+
+    return difference;
+  });
+
+  return sorted;
+}
+
+function safeStorageGet(key) {
+  let result = null;
+
+  if (typeof localStorage !== "undefined") {
+    try {
+      result = localStorage.getItem(key);
+    } catch (error) {
+      result = null;
+    }
+  }
+
+  return result;
+}
+
+function safeStorageSet(key, value) {
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(key, value);
+    } catch (error) {
+      // Armazenamento indisponível ou cheio.
+    }
+  }
+}
+
+function loadLocalState() {
+  const savedRaw = safeStorageGet(STORAGE_KEYS.saved);
+  const readRaw = safeStorageGet(STORAGE_KEYS.read);
+  const preferencesRaw = safeStorageGet(STORAGE_KEYS.preferences);
+
+  if (savedRaw !== null) {
+    try {
+      const parsed = JSON.parse(savedRaw);
+      if (Array.isArray(parsed) === true) {
+        let index = 0;
+        while (index < parsed.length) {
+          const work = parsed[index];
+          let workId = "";
+          if (work !== null && work !== undefined && typeof work === "object") {
+            workId = normalizeText(work.id);
+          }
+          if (workId !== "") {
+            appState.savedWorks.set(workId, work);
+          }
+          index = index + 1;
+        }
+      }
+    } catch (error) {
+      // Dados antigos inválidos são ignorados.
+    }
+  }
+
+  if (readRaw !== null) {
+    try {
+      const parsedRead = JSON.parse(readRaw);
+      if (Array.isArray(parsedRead) === true) {
+        let index = 0;
+        while (index < parsedRead.length) {
+          const workId = normalizeText(parsedRead[index]);
+          if (workId !== "") {
+            appState.readIds.add(workId);
+          }
+          index = index + 1;
+        }
+      }
+    } catch (error) {
+      // Dados antigos inválidos são ignorados.
+    }
+  }
+
+  if (preferencesRaw !== null) {
+    try {
+      const parsedPreferences = JSON.parse(preferencesRaw);
+      if (Array.isArray(parsedPreferences) === true) {
+        let index = 0;
+        while (index < parsedPreferences.length) {
+          const subfieldId = normalizeText(parsedPreferences[index]);
+          if (SUBFIELD_NAMES[subfieldId] !== undefined && appState.preferredSubfields.includes(subfieldId) === false) {
+            appState.preferredSubfields.push(subfieldId);
+          }
+          index = index + 1;
+        }
+      }
+    } catch (error) {
+      // Dados antigos inválidos são ignorados.
+    }
+  }
+}
+
+function persistSavedWorks() {
+  safeStorageSet(STORAGE_KEYS.saved, JSON.stringify(Array.from(appState.savedWorks.values())));
+}
+
+function persistReadIds() {
+  safeStorageSet(STORAGE_KEYS.read, JSON.stringify(Array.from(appState.readIds.values())));
+}
+
+function persistPreferences() {
+  safeStorageSet(STORAGE_KEYS.preferences, JSON.stringify(appState.preferredSubfields));
+}
+
+function renderTags(tags) {
+  let html = "";
+  let index = 0;
+
+  while (index < tags.length) {
+    const tag = tags[index];
+    let className = "tag";
+    if (tag.kind === "subfield") {
+      className = "tag tag-subfield";
+    }
+    html = html + '<span class="' + className + '">' + escapeHtml(tag.label) + "</span>";
+    index = index + 1;
+  }
+
+  return html;
+}
+
+function buildWorkCardHtml(work, position) {
+  let html = "";
+  const workId = normalizeText(work.id);
+  let titleText = normalizeText(work.display_name);
+  if (titleText === "") {
+    titleText = "Sem título";
+  }
+  const title = escapeHtml(titleText);
+  let link = sanitizeUrl(getWorkLink(work));
+  if (link === "") {
+    link = sanitizeUrl(work.id);
+  }
+  const authors = escapeHtml(formatAuthors(work.authorships));
+  const venue = escapeHtml(getVenueName(work));
+  const yearValue = work.publication_year;
+  let yearText = "s/d";
+  const citationCount = formatNumber(work.cited_by_count);
+  const oaInfo = getOaInfo(work);
+  let oaClass = "oa-badge is-closed";
+  let oaLinkHtml = "";
+  let doiLinkHtml = "";
+  let openAlexLinkHtml = "";
+  const tags = getTopicTags(work);
+  const tagsHtml = renderTags(tags);
+  const abstractText = buildAbstractText(work.abstract_inverted_index);
+  let previewHtml = "";
+  const titleAria = escapeHtml(titleText);
+  let cardClass = "result-card";
+  let saveClass = "card-action";
+  let savePressed = "false";
+  let saveLabel = "Salvar";
+  let readClass = "card-action";
+  let readPressed = "false";
+  let readLabel = "Marcar como lido";
+  const isSaved = appState.savedWorks.has(workId);
+  const isRead = appState.readIds.has(workId);
+
+  if (yearValue !== null && yearValue !== undefined) {
+    yearText = String(yearValue);
+  }
+
+  if (isRead === true) {
+    cardClass = "result-card is-read";
+    readClass = "card-action is-active";
+    readPressed = "true";
+    readLabel = "Lido";
+  }
+
+  if (isSaved === true) {
+    saveClass = "card-action is-active";
+    savePressed = "true";
+    saveLabel = "Salvo";
+  }
+
+  if (oaInfo.isOpen === true) {
+    oaClass = "oa-badge";
+  }
+
+  if (oaInfo.url !== "") {
+    oaLinkHtml = '<a class="result-link" href="' + escapeHtml(oaInfo.url) + '" target="_blank" rel="noopener noreferrer" aria-label="Abrir acesso aberto de ' + titleAria + '">Ler acesso aberto</a>';
+  }
+
+  if (work.doi !== null && work.doi !== undefined && work.doi !== "") {
+    const doiUrl = sanitizeUrl(work.doi);
+    if (doiUrl !== "") {
+      doiLinkHtml = '<a class="result-link result-link-muted" href="' + escapeHtml(doiUrl) + '" target="_blank" rel="noopener noreferrer" aria-label="Abrir DOI de ' + titleAria + '">DOI</a>';
+    }
+  }
+
+  if (abstractText !== "") {
+    const previewId = "preview-" + String(position);
+    previewHtml =
+      '<div class="result-preview-wrap">' +
+        '<button type="button" class="preview-toggle" data-action="toggle-preview" aria-expanded="false" aria-controls="' + previewId + '">Ver prévia</button>' +
+        '<div class="result-preview" id="' + previewId + '" hidden>' +
+          '<p class="result-preview-text">' + escapeHtml(abstractText) + "</p>" +
+        "</div>" +
+      "</div>";
+  }
+
+  const workUrl = sanitizeUrl(work.id);
+  if (workUrl !== "") {
+    openAlexLinkHtml = '<a class="result-link result-link-muted" href="' + escapeHtml(workUrl) + '" target="_blank" rel="noopener noreferrer" aria-label="Abrir registro no OpenAlex de ' + titleAria + '">OpenAlex</a>';
+  }
+
+  html =
+    '<article class="' + cardClass + '" data-work-id="' + escapeHtml(workId) + '">' +
+      '<div class="result-top">' +
+        '<div class="result-index">' + String(position).padStart(2, "0") + "</div>" +
+        '<div class="result-main">' +
+          '<h3 class="result-title">' +
+            '<a href="' + escapeHtml(link) + '" target="_blank" rel="noopener noreferrer">' + title + "</a>" +
+          "</h3>" +
+          '<p class="result-meta-line">' +
+            '<span class="result-authors">' + authors + "</span>" +
+            '<span class="meta-sep" aria-hidden="true">·</span>' +
+            '<span class="result-venue">' + venue + "</span>" +
+            '<span class="meta-sep" aria-hidden="true">·</span>' +
+            '<span class="result-year">' + escapeHtml(yearText) + "</span>" +
+          "</p>" +
+          previewHtml +
+        "</div>" +
+        '<div class="result-side">' +
+          '<div class="citation-badge" aria-label="' + escapeHtml(citationCount) + ' citações">' +
+            '<span class="citation-count">' + citationCount + "</span>" +
+            '<span class="citation-label">citações</span>' +
+          "</div>" +
+          '<span class="' + oaClass + '"><span class="oa-dot" aria-hidden="true"></span>' + escapeHtml(oaInfo.label) + "</span>" +
+        "</div>" +
+      "</div>" +
+      '<div class="result-bottom">' +
+        '<div class="result-tags">' + tagsHtml + "</div>" +
+        '<div class="result-links">' +
+          oaLinkHtml +
+          doiLinkHtml +
+          openAlexLinkHtml +
+        "</div>" +
+      "</div>" +
+      '<div class="result-actions">' +
+        '<button type="button" class="' + saveClass + '" data-action="toggle-save" data-work-id="' + escapeHtml(workId) + '" aria-pressed="' + savePressed + '">' + saveLabel + "</button>" +
+        '<button type="button" class="' + readClass + '" data-action="toggle-read" data-work-id="' + escapeHtml(workId) + '" aria-pressed="' + readPressed + '">' + readLabel + "</button>" +
+        '<button type="button" class="card-action" data-action="share-work" data-work-id="' + escapeHtml(workId) + '">Compartilhar</button>' +
+      "</div>" +
+    "</article>";
+
+  return html;
+}
+
+function buildWorkCardsHtml(works, startIndex) {
+  let html = "";
+  let index = 0;
+
+  while (index < works.length) {
+    const position = startIndex + index + 1;
+    html = html + buildWorkCardHtml(works[index], position);
+    index = index + 1;
+  }
+
+  return html;
+}
+
+function renderLoading() {
+  const elements = getElements();
+  const skeletons = [];
+  let index = 0;
+
+  elements.statusBanner.className = "status-banner is-visible is-loading";
+  elements.statusBanner.textContent = "Buscando artigos no OpenAlex...";
+  elements.resultsMeta.textContent = "Carregando...";
+  elements.resultsList.className = "results-list";
+
+  while (index < 6) {
+    skeletons.push(
+      '<div class="skeleton-card" aria-hidden="true">' +
+        '<div class="skeleton-line skeleton-line-title"></div>' +
+        '<div class="skeleton-line skeleton-line-meta"></div>' +
+        '<div class="skeleton-line skeleton-line-tags"></div>' +
+      "</div>"
+    );
+    index = index + 1;
+  }
+
+  elements.resultsList.innerHTML = skeletons.join("");
+}
+
+function renderUpdating() {
+  const elements = getElements();
+  elements.statusBanner.className = "status-banner is-visible is-loading";
+  elements.statusBanner.textContent = "Atualizando resultados...";
+  elements.resultsMeta.textContent = "Atualizando...";
+  elements.resultsList.classList.add("is-updating");
+}
+
+function renderLoadingMore() {
+  const elements = getElements();
+  elements.statusBanner.className = "status-banner";
+  elements.statusBanner.textContent = "";
+  elements.loadMoreBtn.disabled = true;
+  elements.loadMoreBtn.textContent = "Carregando mais...";
+}
+
+function renderErrorBanner(message) {
+  const elements = getElements();
+  elements.statusBanner.className = "status-banner is-visible is-error";
+  elements.statusBanner.innerHTML =
+    '<span class="status-message">' + escapeHtml(message) + "</span>" +
+    '<button type="button" class="btn-retry" data-action="retry">Tentar novamente</button>';
+}
+
+function renderError(message) {
+  const elements = getElements();
+  renderErrorBanner(message);
+  elements.resultsList.className = "results-list";
+  elements.resultsList.innerHTML = "";
+  elements.resultsMeta.textContent = "Erro";
+}
+
+function renderEmpty() {
+  const elements = getElements();
+  elements.statusBanner.className = "status-banner";
+  elements.statusBanner.textContent = "";
+  elements.resultsList.className = "results-list";
+  elements.resultsList.innerHTML =
+    '<div class="empty-state">' +
+      '<p class="empty-state-title">Nenhum resultado encontrado</p>' +
+      '<p class="empty-state-text">Tente termos mais gerais, troque a categoria ou ajuste os filtros.</p>' +
+      '<button type="button" class="btn-ghost" data-action="clear-filters">Limpar filtros</button>' +
+    "</div>";
+}
+
+function renderSavedEmpty() {
+  const elements = getElements();
+  elements.statusBanner.className = "status-banner";
+  elements.statusBanner.textContent = "";
+  elements.resultsList.className = "results-list";
+  elements.resultsList.innerHTML =
+    '<div class="empty-state">' +
+      '<p class="empty-state-title">Nenhum artigo salvo ainda</p>' +
+      '<p class="empty-state-text">Use o botão “Salvar” nos cards para montar sua biblioteca.</p>' +
+      '<button type="button" class="btn-ghost" data-action="go-for-you">Explorar artigos</button>' +
+    "</div>";
+}
+
+function renderResults(works) {
+  const elements = getElements();
+
+  elements.statusBanner.className = "status-banner";
+  elements.statusBanner.textContent = "";
+  elements.resultsList.className = "results-list";
+  elements.resultsList.innerHTML = buildWorkCardsHtml(works, 0);
+}
+
+function appendResults(works, startIndex) {
+  const elements = getElements();
+
+  elements.resultsList.classList.remove("is-updating");
+  elements.resultsList.insertAdjacentHTML("beforeend", buildWorkCardsHtml(works, startIndex));
+}
+
+function updateMeta(meta) {
+  const elements = getElements();
+  let text = "0 resultados";
+  let total = 0;
+  let shown = appState.feedWorks.length;
+
+  if (meta !== null && meta !== undefined && typeof meta.count === "number") {
+    total = meta.count;
+  }
+
+  if (total > 0 && shown > 0) {
+    if (shown > total) {
+      shown = total;
+    }
+    text = "Mostrando " + formatNumber(shown) + " de " + formatNumber(total) + " resultados";
+  }
+
+  elements.resultsMeta.textContent = text;
+}
+
+function updateSavedMeta() {
+  const elements = getElements();
+  const total = appState.savedWorks.size;
+  let text = "0 artigos salvos";
+
+  if (total === 1) {
+    text = "1 artigo salvo";
+  } else if (total > 1) {
+    text = formatNumber(total) + " artigos salvos";
+  }
+
+  elements.resultsMeta.textContent = text;
+}
+
+function updateLoadMoreState() {
+  const elements = getElements();
+  const isSavedTab = appState.activeTab === "saved";
+  const hasWorks = appState.feedWorks.length > 0;
+  const hasCursor = appState.nextCursor !== "" && appState.nextCursor !== null && appState.nextCursor !== undefined;
+  let showBar = false;
+
+  if (isSavedTab === false && hasWorks === true && (hasCursor === true || appState.isLoading === true)) {
+    showBar = true;
+  }
+
+  if (showBar === true) {
+    elements.loadMoreBar.hidden = false;
+    elements.feedEnd.hidden = true;
+    if (appState.isLoading === true) {
+      elements.loadMoreBtn.disabled = true;
+      elements.loadMoreBtn.textContent = "Carregando mais...";
+    } else {
+      elements.loadMoreBtn.disabled = false;
+      elements.loadMoreBtn.textContent = "Carregar mais artigos";
+    }
+  } else {
+    elements.loadMoreBar.hidden = true;
+    if (isSavedTab === false && hasWorks === true && hasCursor === false && appState.isLoading === false && appState.pendingRetry === "") {
+      elements.feedEnd.hidden = false;
+    } else {
+      elements.feedEnd.hidden = true;
+    }
+  }
+
+  observeLoadMore();
+}
+
+function observeLoadMore() {
+  const observer = appState.loadMoreObserver;
+
+  if (observer !== null) {
+    observer.disconnect();
+    let canObserve = false;
+    if (appState.activeTab !== "saved" && appState.feedWorks.length > 0 && appState.nextCursor !== "" && appState.isLoading === false && appState.pendingRetry === "") {
+      canObserve = true;
+    }
+    if (canObserve === true) {
+      observer.observe(getElements().feedSentinel);
+    }
+  }
+}
+
+function updateYearError(validation) {
+  const elements = getElements();
+
+  if (validation.isValid === true) {
+    elements.fromYearInput.removeAttribute("aria-invalid");
+    elements.fromYearInput.classList.remove("is-invalid");
+    elements.fromYearError.textContent = "";
+  } else {
+    elements.fromYearInput.setAttribute("aria-invalid", "true");
+    elements.fromYearInput.classList.add("is-invalid");
+    elements.fromYearError.textContent = validation.message;
+  }
+}
+
+function validateYearInput() {
+  const elements = getElements();
+  const validation = validateFromYear(elements.fromYearInput.value);
+  updateYearError(validation);
+  return validation;
+}
+
+function updateTitle() {
+  const elements = getElements();
+  const query = normalizeText(elements.queryInput.value);
+  const subfield = elements.subfieldSelect.value;
+  let title = "Para você";
+
+  if (appState.activeTab === "saved") {
+    title = "Artigos salvos";
+  } else if (query !== "") {
+    title = "Resultados para \"" + query + "\"";
+  } else if (subfield !== "" && SUBFIELD_NAMES[subfield] !== undefined) {
+    title = SUBFIELD_NAMES[subfield];
+  } else if (appState.activeTab === "recent") {
+    title = "Publicações recentes";
+  } else if (appState.activeTab === "cited") {
+    title = "Mais citados";
+  } else {
+    title = "Para você";
+  }
+
+  elements.resultsTitle.textContent = title;
+}
+
+function storeCachedResponse(url, data) {
+  if (appState.cache.has(url) === false && appState.cache.size >= CACHE_LIMIT) {
+    const oldestKey = appState.cache.keys().next().value;
+    appState.cache.delete(oldestKey);
+  }
+  appState.cache.set(url, data);
+}
+
+async function fetchWorks(url, signal) {
+  let result = {
+    ok: false,
+    data: null,
+    error: "",
+    aborted: false
+  };
+
+  if (appState.cache.has(url) === true) {
+    result = {
+      ok: true,
+      data: appState.cache.get(url),
+      error: "",
+      aborted: false
+    };
+  } else {
+    try {
+      const response = await fetch(url, {
+        method: "GET",
+        headers: {
+          "Accept": "application/json"
+        },
+        signal: signal
+      });
+
+      if (response.ok === true) {
+        const data = await response.json();
+        storeCachedResponse(url, data);
+        result = {
+          ok: true,
+          data: data,
+          error: "",
+          aborted: false
+        };
+      } else {
+        let message = "Não foi possível carregar os resultados (HTTP " + String(response.status) + ").";
+        if (response.status === 429) {
+          message = "Muitas requisições ao OpenAlex no momento. Aguarde um pouco e tente novamente.";
+        } else if (response.status >= 500) {
+          message = "O OpenAlex está instável no momento (HTTP " + String(response.status) + "). Tente novamente em instantes.";
+        } else if (response.status === 400) {
+          message = "A consulta não foi aceita pelo OpenAlex (HTTP 400). Revise os filtros e tente novamente.";
+        }
+        result = {
+          ok: false,
+          data: null,
+          error: message,
+          aborted: false
+        };
+      }
+    } catch (error) {
+      if (error !== null && error !== undefined && error.name === "AbortError") {
+        result = {
+          ok: false,
+          data: null,
+          error: "A busca demorou mais que o esperado. Verifique sua conexão e tente novamente.",
+          aborted: true
+        };
+      } else {
+        result = {
+          ok: false,
+          data: null,
+          error: "Falha de conexão ao consultar o OpenAlex. Verifique sua internet e tente novamente.",
+          aborted: false
+        };
+      }
+    }
+  }
+
+  return result;
+}
+
+function syncUrl(formState) {
+  if (typeof window !== "undefined" && window.history !== undefined && typeof window.history.replaceState === "function") {
+    const params = new URLSearchParams();
+    if (formState.query !== "") {
+      params.set("q", formState.query);
+    }
+    if (formState.subfield !== "") {
+      params.set("subfield", formState.subfield);
+    }
+    if (formState.tab !== "for-you") {
+      params.set("tab", formState.tab);
+    }
+    if (formState.fromYear !== "") {
+      params.set("from", formState.fromYear);
+    }
+    if (formState.oaOnly === true) {
+      params.set("oa", "1");
+    }
+
+    const queryString = params.toString();
+    let nextUrl = window.location.pathname;
+    if (queryString !== "") {
+      nextUrl = nextUrl + "?" + queryString;
+    }
+
+    try {
+      window.history.replaceState(null, "", nextUrl);
+    } catch (error) {
+      // Histórico indisponível (ex.: file:// em alguns navegadores).
+    }
+  }
+}
+
+function restoreStateFromUrl() {
+  const elements = getElements();
+  const currentYear = new Date().getFullYear();
+
+  elements.fromYearInput.min = String(MIN_YEAR);
+  elements.fromYearInput.max = String(currentYear);
+
+  if (typeof window !== "undefined" && window.location !== undefined) {
+    const params = new URLSearchParams(window.location.search);
+    const query = params.get("q");
+    const subfield = params.get("subfield");
+    const tab = params.get("tab");
+    const sort = params.get("sort");
+    const fromYear = params.get("from");
+    const oa = params.get("oa");
+
+    if (query !== null) {
+      elements.queryInput.value = query;
+    }
+    if (subfield !== null && SUBFIELD_NAMES[subfield] !== undefined) {
+      elements.subfieldSelect.value = subfield;
+    }
+    if (tab !== null && FEED_TABS.includes(tab) === true) {
+      appState.activeTab = tab;
+    } else if (sort !== null) {
+      if (sort === "cited_by_count:desc") {
+        appState.activeTab = "cited";
+      } else if (sort === "publication_date:desc" || sort === "publication_year:desc") {
+        appState.activeTab = "recent";
+      } else if (sort === "relevance_score:desc") {
+        appState.activeTab = "for-you";
+      }
+    }
+    if (fromYear !== null && parseFromYear(fromYear) !== "") {
+      elements.fromYearInput.value = fromYear;
+    }
+    if (oa === "1") {
+      elements.oaOnlyInput.checked = true;
+    }
+  }
+}
+
+function registerWorks(works) {
+  let index = 0;
+
+  while (index < works.length) {
+    const work = works[index];
+    let workId = "";
+    if (work !== null && work !== undefined) {
+      workId = normalizeText(work.id);
+    }
+    if (workId !== "") {
+      appState.worksById.set(workId, work);
+    }
+    index = index + 1;
+  }
+}
+
+function filterNewWorks(works) {
+  const result = [];
+  let index = 0;
+
+  while (index < works.length) {
+    const work = works[index];
+    let workId = "";
+    if (work !== null && work !== undefined) {
+      workId = normalizeText(work.id);
+    }
+    if (workId !== "" && appState.worksById.has(workId) === false) {
+      result.push(work);
+    }
+    index = index + 1;
+  }
+
+  return result;
+}
+
+function showToast(message) {
+  const elements = getElements();
+
+  if (appState.toastTimerId !== null) {
+    window.clearTimeout(appState.toastTimerId);
+  }
+  elements.toast.textContent = message;
+  elements.toast.className = "toast is-visible";
+  appState.toastTimerId = window.setTimeout(function () {
+    appState.toastTimerId = null;
+    elements.toast.className = "toast";
+    elements.toast.textContent = "";
+  }, 2400);
+}
+
+function updateWorkCardState(workId) {
+  const elements = getElements();
+  const cards = elements.resultsList.querySelectorAll(".result-card");
+  const isSaved = appState.savedWorks.has(workId);
+  const isRead = appState.readIds.has(workId);
+  let cardIndex = 0;
+
+  while (cardIndex < cards.length) {
+    const card = cards[cardIndex];
+    if (card.getAttribute("data-work-id") === workId) {
+      let cardClass = "result-card";
+      if (isRead === true) {
+        cardClass = "result-card is-read";
+      }
+      card.className = cardClass;
+
+      const actions = card.querySelectorAll("[data-action]");
+      let actionIndex = 0;
+      while (actionIndex < actions.length) {
+        const button = actions[actionIndex];
+        const action = button.getAttribute("data-action");
+        if (action === "toggle-save") {
+          let saveClass = "card-action";
+          let saveLabel = "Salvar";
+          let savePressed = "false";
+          if (isSaved === true) {
+            saveClass = "card-action is-active";
+            saveLabel = "Salvo";
+            savePressed = "true";
+          }
+          button.className = saveClass;
+          button.textContent = saveLabel;
+          button.setAttribute("aria-pressed", savePressed);
+        } else if (action === "toggle-read") {
+          let readClass = "card-action";
+          let readLabel = "Marcar como lido";
+          let readPressed = "false";
+          if (isRead === true) {
+            readClass = "card-action is-active";
+            readLabel = "Lido";
+            readPressed = "true";
+          }
+          button.className = readClass;
+          button.textContent = readLabel;
+          button.setAttribute("aria-pressed", readPressed);
+        }
+        actionIndex = actionIndex + 1;
+      }
+    }
+    cardIndex = cardIndex + 1;
+  }
+}
+
+function markWorkAsRead(workId) {
+  if (workId !== "" && appState.readIds.has(workId) === false) {
+    appState.readIds.add(workId);
+    persistReadIds();
+    updateWorkCardState(workId);
+  }
+}
+
+function toggleReadWork(workId) {
+  if (workId !== "") {
+    if (appState.readIds.has(workId) === true) {
+      appState.readIds.delete(workId);
+      showToast("Marcado como não lido.");
+    } else {
+      appState.readIds.add(workId);
+      showToast("Marcado como lido.");
+    }
+    persistReadIds();
+    updateWorkCardState(workId);
+  }
+}
+
+function toggleSavedWork(workId) {
+  if (workId !== "") {
+    const work = appState.worksById.get(workId) || appState.savedWorks.get(workId) || null;
+    if (appState.savedWorks.has(workId) === true) {
+      appState.savedWorks.delete(workId);
+      showToast("Artigo removido dos salvos.");
+    } else if (work !== null) {
+      appState.savedWorks.set(workId, work);
+      appState.worksById.set(workId, work);
+      showToast("Artigo salvo.");
+    }
+    persistSavedWorks();
+    if (appState.activeTab === "saved") {
+      renderSavedFeed();
+    } else {
+      updateWorkCardState(workId);
+    }
+  }
+}
+
+async function copyTextToClipboard(text, successMessage) {
+  let copied = false;
+
+  if (typeof navigator !== "undefined" && navigator.clipboard !== undefined && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch (error) {
+      copied = false;
+    }
+  }
+
+  if (copied === true) {
+    showToast(successMessage);
+  } else {
+    showToast("Não foi possível copiar o link.");
+  }
+}
+
+async function shareWork(workId) {
+  const work = appState.worksById.get(workId) || appState.savedWorks.get(workId) || null;
+  let workUrl = "";
+  let title = "Artigo científico";
+  let handled = false;
+
+  if (work !== null) {
+    workUrl = sanitizeUrl(getWorkLink(work));
+    title = normalizeText(work.display_name);
+    if (title === "") {
+      title = "Artigo científico";
+    }
+  }
+  if (workUrl === "") {
+    workUrl = sanitizeUrl(workId);
+  }
+
+  if (workUrl !== "" && typeof navigator !== "undefined" && typeof navigator.share === "function") {
+    try {
+      await navigator.share({
+        title: title,
+        url: workUrl
+      });
+      handled = true;
+    } catch (error) {
+      if (error !== null && error !== undefined && error.name === "AbortError") {
+        handled = true;
+      }
+    }
+  }
+
+  if (handled === false && workUrl !== "") {
+    await copyTextToClipboard(workUrl, "Link copiado.");
+  }
+}
+
+function renderPreferenceChips() {
+  const elements = getElements();
+  const ids = Object.keys(SUBFIELD_NAMES);
+  let html = "";
+  let index = 0;
+
+  while (index < ids.length) {
+    const subfieldId = ids[index];
+    let chipClass = "pref-chip";
+    let pressed = "false";
+    if (appState.preferredSubfields.includes(subfieldId) === true) {
+      chipClass = "pref-chip is-selected";
+      pressed = "true";
+    }
+    html = html +
+      '<button type="button" class="' + chipClass + '" data-pref-subfield="' + escapeHtml(subfieldId) + '" aria-pressed="' + pressed + '">' +
+        escapeHtml(SUBFIELD_NAMES[subfieldId]) +
+      "</button>";
+    index = index + 1;
+  }
+
+  elements.preferenceChips.innerHTML = html;
+  updatePreferencesStatus();
+}
+
+function updatePreferencesStatus() {
+  const elements = getElements();
+  let text = "Escolha temas para personalizar o feed. Sem escolha, mostramos toda a Ciência da Computação.";
+
+  if (appState.preferredSubfields.length > 0) {
+    const names = [];
+    let index = 0;
+    while (index < appState.preferredSubfields.length) {
+      const subfieldId = appState.preferredSubfields[index];
+      if (SUBFIELD_NAMES[subfieldId] !== undefined) {
+        names.push(SUBFIELD_NAMES[subfieldId]);
+      }
+      index = index + 1;
+    }
+    text = "Temas escolhidos: " + names.join(", ") + ".";
+  }
+
+  elements.preferencesStatus.textContent = text;
+}
+
+function updatePreferenceChip(subfieldId) {
+  const elements = getElements();
+  const chips = elements.preferenceChips.querySelectorAll("[data-pref-subfield]");
+  let index = 0;
+
+  while (index < chips.length) {
+    const chip = chips[index];
+    if (chip.getAttribute("data-pref-subfield") === subfieldId) {
+      let chipClass = "pref-chip";
+      let pressed = "false";
+      if (appState.preferredSubfields.includes(subfieldId) === true) {
+        chipClass = "pref-chip is-selected";
+        pressed = "true";
+      }
+      chip.className = chipClass;
+      chip.setAttribute("aria-pressed", pressed);
+    }
+    index = index + 1;
+  }
+}
+
+function togglePreference(subfieldId) {
+  if (subfieldId !== "" && SUBFIELD_NAMES[subfieldId] !== undefined) {
+    const index = appState.preferredSubfields.indexOf(subfieldId);
+    if (index >= 0) {
+      appState.preferredSubfields.splice(index, 1);
+    } else {
+      appState.preferredSubfields.push(subfieldId);
+    }
+    persistPreferences();
+    updatePreferenceChip(subfieldId);
+    updatePreferencesStatus();
+    if (appState.activeTab === "for-you") {
+      triggerSearchNow();
+    }
+  }
+}
+
+function handlePreferencesClick(event) {
+  const target = event.target;
+
+  if (target !== null && target !== undefined && typeof target.closest === "function") {
+    const chip = target.closest("[data-pref-subfield]");
+    if (chip !== null) {
+      togglePreference(chip.getAttribute("data-pref-subfield"));
+    }
+  }
+}
+
+function handleClearPreferences() {
+  appState.preferredSubfields = [];
+  persistPreferences();
+  renderPreferenceChips();
+  if (appState.activeTab === "for-you") {
+    triggerSearchNow();
+  }
+}
+
+function handlePreferencesToggle() {
+  const elements = getElements();
+  if (elements.preferencesBody.hidden === true) {
+    elements.preferencesBody.hidden = false;
+    elements.preferencesToggle.setAttribute("aria-expanded", "true");
+    elements.preferencesToggle.textContent = "Fechar";
+  } else {
+    elements.preferencesBody.hidden = true;
+    elements.preferencesToggle.setAttribute("aria-expanded", "false");
+    elements.preferencesToggle.textContent = "Escolher temas";
+  }
+}
+
+function updateActiveTabUI() {
+  const elements = getElements();
+  let index = 0;
+
+  while (index < elements.feedTabs.length) {
+    const tab = elements.feedTabs[index];
+    const tabName = tab.getAttribute("data-feed-tab");
+    let isActive = false;
+    let tabClass = "feed-tab";
+    let selected = "false";
+    if (tabName === appState.activeTab) {
+      isActive = true;
+      tabClass = "feed-tab is-active";
+      selected = "true";
+    }
+    tab.className = tabClass;
+    tab.setAttribute("aria-selected", selected);
+    index = index + 1;
+  }
+
+  if (appState.activeTab === "saved") {
+    elements.savedTools.hidden = false;
+  } else {
+    elements.savedTools.hidden = true;
+  }
+
+  if (appState.activeTab === "for-you") {
+    elements.preferencesPanel.hidden = false;
+  } else {
+    elements.preferencesPanel.hidden = true;
+  }
+}
+
+function setActiveTab(tab) {
+  if (FEED_TABS.includes(tab) === true && tab !== appState.activeTab) {
+    appState.activeTab = tab;
+    updateActiveTabUI();
+    triggerSearchNow();
+  }
+}
+
+function handleTabClick(event) {
+  const button = event.currentTarget;
+  let tab = "";
+
+  if (button !== null && button !== undefined) {
+    const value = button.getAttribute("data-feed-tab");
+    if (value !== null && value !== undefined) {
+      tab = value;
+    }
+  }
+
+  if (tab !== "") {
+    setActiveTab(tab);
+  }
+}
+
+function renderSavedFeed() {
+  const elements = getElements();
+  const formState = readFormState("");
+  const works = Array.from(appState.savedWorks.values());
+
+  if (appState.activeController !== null) {
+    appState.activeController.abort();
+    appState.activeController = null;
+  }
+  appState.isLoading = false;
+  appState.nextCursor = "";
+  appState.pendingRetry = "";
+  appState.feedWorks = works;
+  elements.searchBtn.disabled = false;
+  elements.resultsSection.setAttribute("aria-busy", "false");
+  updateTitle();
+  syncUrl(formState);
+
+  if (works.length === 0) {
+    renderSavedEmpty();
+  } else {
+    renderResults(works);
+  }
+  appState.hasCompletedSearch = true;
+  updateSavedMeta();
+  updateLoadMoreState();
+}
+
+function exportSavedWorks() {
+  const works = Array.from(appState.savedWorks.values());
+  const payload = JSON.stringify(works, null, 2);
+  const blob = new Blob([payload], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+
+  link.href = url;
+  link.download = "opencc-salvos.json";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+  showToast("Biblioteca exportada.");
+}
+
+async function handleImportSaved(event) {
+  const input = event.target;
+  let imported = 0;
+
+  if (input.files !== null && input.files !== undefined && input.files.length > 0) {
+    try {
+      const text = await input.files[0].text();
+      const parsed = JSON.parse(text);
+      if (Array.isArray(parsed) === true) {
+        let index = 0;
+        while (index < parsed.length) {
+          const work = parsed[index];
+          let workId = "";
+          if (work !== null && work !== undefined && typeof work === "object") {
+            workId = normalizeText(work.id);
+          }
+          if (workId !== "") {
+            appState.savedWorks.set(workId, work);
+            appState.worksById.set(workId, work);
+            imported = imported + 1;
+          }
+          index = index + 1;
+        }
+        persistSavedWorks();
+        if (appState.activeTab === "saved") {
+          renderSavedFeed();
+        }
+        showToast(String(imported) + " artigo(s) importado(s).");
+      } else {
+        showToast("Arquivo inválido: esperado uma lista de artigos.");
+      }
+    } catch (error) {
+      showToast("Não foi possível importar o arquivo.");
+    }
+  }
+
+  input.value = "";
+}
+
+async function requestFeedPage(cursorValue, append) {
+  const elements = getElements();
+  const yearValidation = validateYearInput();
+
+  if (yearValidation.isValid === true) {
+    const requestId = appState.lastRequestId + 1;
+    const formState = readFormState(cursorValue);
+    const url = buildApiUrl(formState);
+    const appendMode = append === true;
+    let shouldApply = false;
+
+    if (appState.activeController !== null) {
+      appState.activeController.abort();
+    }
+    const controller = new AbortController();
+    appState.activeController = controller;
+    appState.lastRequestId = requestId;
+    appState.isLoading = true;
+    elements.searchBtn.disabled = true;
+    elements.resultsSection.setAttribute("aria-busy", "true");
+
+    if (appendMode === false) {
+      updateTitle();
+      syncUrl(formState);
+      if (appState.hasCompletedSearch === true) {
+        renderUpdating();
+      } else {
+        renderLoading();
+      }
+    } else {
+      renderLoadingMore();
+    }
+    updateLoadMoreState();
+
+    const timeoutId = window.setTimeout(function () {
+      controller.abort();
+    }, REQUEST_TIMEOUT_MS);
+    const response = await fetchWorks(url, controller.signal);
+    window.clearTimeout(timeoutId);
+
+    if (requestId === appState.lastRequestId) {
+      shouldApply = true;
+    }
+
+    if (shouldApply === true) {
+      if (appState.activeController === controller) {
+        appState.activeController = null;
+      }
+      appState.isLoading = false;
+      elements.searchBtn.disabled = false;
+      elements.resultsSection.setAttribute("aria-busy", "false");
+
+      if (response.ok === true) {
+        const data = response.data;
+        let works = [];
+        let meta = { count: 0 };
+        let nextCursor = "";
+
+        if (data !== null && data !== undefined) {
+          if (Array.isArray(data.results) === true) {
+            works = data.results;
+          }
+          if (data.meta !== null && data.meta !== undefined) {
+            meta = data.meta;
+            if (meta.next_cursor !== null && meta.next_cursor !== undefined) {
+              nextCursor = String(meta.next_cursor);
+            }
+          }
+        }
+        appState.nextCursor = nextCursor;
+
+        if (appState.activeTab === "for-you" && formState.query === "") {
+          works = sortWorksForYou(works, appState.preferredSubfields);
+        }
+
+        if (appendMode === true) {
+          const startIndex = appState.feedWorks.length;
+          const newWorks = filterNewWorks(works);
+          registerWorks(newWorks);
+          appState.feedWorks = appState.feedWorks.concat(newWorks);
+          appendResults(newWorks, startIndex);
+          updateMeta(meta);
+        } else {
+          registerWorks(works);
+          appState.feedWorks = works;
+          if (works.length === 0) {
+            renderEmpty();
+          } else {
+            renderResults(works);
+          }
+          appState.hasCompletedSearch = true;
+          updateMeta(meta);
+        }
+        appState.pendingRetry = "";
+        updateLoadMoreState();
+      } else {
+        if (appendMode === true) {
+          appState.pendingRetry = "more";
+          renderErrorBanner(response.error);
+        } else {
+          appState.feedWorks = [];
+          appState.nextCursor = "";
+          appState.pendingRetry = "search";
+          appState.hasCompletedSearch = false;
+          renderError(response.error);
+          updateMeta({ count: 0 });
+        }
+        updateLoadMoreState();
+      }
+    }
+  }
+}
+
+async function performSearch() {
+  if (appState.activeTab === "saved") {
+    renderSavedFeed();
+  } else {
+    appState.feedWorks = [];
+    appState.worksById = new Map();
+    appState.nextCursor = "";
+    appState.pendingRetry = "";
+    await requestFeedPage("*", false);
+  }
+}
+
+function loadMoreResults() {
+  if (appState.activeTab !== "saved" && appState.isLoading === false && appState.nextCursor !== "" && appState.nextCursor !== null && appState.nextCursor !== undefined) {
+    requestFeedPage(appState.nextCursor, true);
+  }
+}
+
+function cancelScheduledSearch() {
+  if (appState.debounceTimerId !== null) {
+    window.clearTimeout(appState.debounceTimerId);
+    appState.debounceTimerId = null;
+  }
+}
+
+function triggerSearchNow() {
+  cancelScheduledSearch();
+  performSearch();
+}
+
+function scheduleSearch() {
+  cancelScheduledSearch();
+  appState.debounceTimerId = window.setTimeout(function () {
+    appState.debounceTimerId = null;
+    performSearch();
+  }, SEARCH_DEBOUNCE_MS);
+}
+
+function handleSearch(event) {
+  event.preventDefault();
+  triggerSearchNow();
+}
+
+function handleClear() {
+  const elements = getElements();
+  elements.queryInput.value = "";
+  elements.subfieldSelect.value = "";
+  elements.fromYearInput.value = "";
+  elements.oaOnlyInput.checked = false;
+  updateYearError(validateFromYear(""));
+  triggerSearchNow();
+}
+
+function handleQueryInput() {
+  const elements = getElements();
+  const query = normalizeText(elements.queryInput.value);
+  scheduleSearch();
+  if (query !== "" && appState.activeTab === "saved") {
+    setActiveTab("for-you");
+  }
+}
+
+function handleFilterChange() {
+  if (appState.activeTab === "saved") {
+    setActiveTab("for-you");
+  } else {
+    triggerSearchNow();
+  }
+}
+
+function handleYearInput() {
+  const validation = validateYearInput();
+
+  if (validation.isValid === true) {
+    scheduleSearch();
+  } else {
+    cancelScheduledSearch();
+  }
+}
+
+function handleYearChange() {
+  const validation = validateYearInput();
+
+  if (appState.activeTab === "saved") {
+    setActiveTab("for-you");
+  } else if (validation.isValid === true) {
+    triggerSearchNow();
+  } else {
+    cancelScheduledSearch();
+  }
+}
+
+function togglePreview(button) {
+  const controlsId = button.getAttribute("aria-controls");
+
+  if (controlsId !== null && controlsId !== undefined && controlsId !== "") {
+    const preview = document.getElementById(controlsId);
+    if (preview !== null) {
+      const expanded = button.getAttribute("aria-expanded") === "true";
+      if (expanded === true) {
+        button.setAttribute("aria-expanded", "false");
+        button.textContent = "Ver prévia";
+        preview.hidden = true;
+      } else {
+        button.setAttribute("aria-expanded", "true");
+        button.textContent = "Ocultar prévia";
+        preview.hidden = false;
+      }
+    }
+  }
+}
+
+function getWorkIdFromTarget(target) {
+  let result = "";
+  const card = target.closest(".result-card");
+
+  if (card !== null) {
+    result = normalizeText(card.getAttribute("data-work-id"));
+  }
+
+  return result;
+}
+
+function handleResultsListClick(event) {
+  const target = event.target;
+
+  if (target !== null && target !== undefined && typeof target.closest === "function") {
+    const workId = getWorkIdFromTarget(target);
+    const link = target.closest("a");
+    const actionButton = target.closest("[data-action]");
+
+    if (link !== null && workId !== "") {
+      markWorkAsRead(workId);
+    }
+
+    if (actionButton !== null) {
+      const action = actionButton.getAttribute("data-action");
+      if (action === "toggle-preview") {
+        togglePreview(actionButton);
+        if (workId !== "") {
+          markWorkAsRead(workId);
+        }
+      } else if (action === "clear-filters") {
+        handleClear();
+      } else if (action === "go-for-you") {
+        setActiveTab("for-you");
+      } else if (action === "toggle-save") {
+        toggleSavedWork(workId);
+      } else if (action === "toggle-read") {
+        toggleReadWork(workId);
+      } else if (action === "share-work") {
+        shareWork(workId);
+      }
+    }
+  }
+}
+
+function handleStatusBannerClick(event) {
+  const target = event.target;
+
+  if (target !== null && target !== undefined && typeof target.closest === "function") {
+    const actionButton = target.closest("[data-action]");
+    if (actionButton !== null && actionButton.getAttribute("data-action") === "retry") {
+      if (appState.pendingRetry === "more") {
+        loadMoreResults();
+      } else {
+        triggerSearchNow();
+      }
+    }
+  }
+}
+
+function handleLoadMoreClick() {
+  loadMoreResults();
+}
+
+function handleHintChipClick(event) {
+  const elements = getElements();
+  const button = event.currentTarget;
+  let query = "";
+
+  if (button !== null && button !== undefined) {
+    const value = button.getAttribute("data-query");
+    if (value !== null && value !== undefined) {
+      query = value;
+    }
+  }
+
+  if (query !== "") {
+    elements.queryInput.value = query;
+    if (appState.activeTab === "saved") {
+      appState.activeTab = "for-you";
+      updateActiveTabUI();
+    }
+    triggerSearchNow();
+  }
+}
+
+function bindHintChips() {
+  const elements = getElements();
+  let index = 0;
+
+  while (index < elements.hintChips.length) {
+    const chip = elements.hintChips[index];
+    chip.addEventListener("click", handleHintChipClick);
+    index = index + 1;
+  }
+}
+
+function bindFeedTabs() {
+  const elements = getElements();
+  let index = 0;
+
+  while (index < elements.feedTabs.length) {
+    const tab = elements.feedTabs[index];
+    tab.addEventListener("click", handleTabClick);
+    index = index + 1;
+  }
+}
+
+function createLoadMoreObserver() {
+  if (typeof IntersectionObserver !== "undefined") {
+    appState.loadMoreObserver = new IntersectionObserver(function (entries) {
+      let index = 0;
+      let shouldLoad = false;
+      while (index < entries.length) {
+        if (entries[index].isIntersecting === true) {
+          shouldLoad = true;
+        }
+        index = index + 1;
+      }
+      if (shouldLoad === true) {
+        loadMoreResults();
+      }
+    }, {
+      rootMargin: "300px 0px"
+    });
+  }
+}
+
+function init() {
+  const elements = getElements();
+
+  loadLocalState();
+  restoreStateFromUrl();
+  updateActiveTabUI();
+  renderPreferenceChips();
+
+  elements.form.addEventListener("submit", handleSearch);
+  elements.clearBtn.addEventListener("click", handleClear);
+  elements.queryInput.addEventListener("input", handleQueryInput);
+  elements.subfieldSelect.addEventListener("change", handleFilterChange);
+  elements.fromYearInput.addEventListener("input", handleYearInput);
+  elements.fromYearInput.addEventListener("change", handleYearChange);
+  elements.oaOnlyInput.addEventListener("change", handleFilterChange);
+  elements.resultsList.addEventListener("click", handleResultsListClick);
+  elements.statusBanner.addEventListener("click", handleStatusBannerClick);
+  elements.loadMoreBtn.addEventListener("click", handleLoadMoreClick);
+  elements.preferencesToggle.addEventListener("click", handlePreferencesToggle);
+  elements.preferenceChips.addEventListener("click", handlePreferencesClick);
+  elements.clearPreferencesBtn.addEventListener("click", handleClearPreferences);
+  elements.exportSavedBtn.addEventListener("click", exportSavedWorks);
+  elements.importSavedInput.addEventListener("change", handleImportSaved);
+
+  bindHintChips();
+  bindFeedTabs();
+  createLoadMoreObserver();
+  performSearch();
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("DOMContentLoaded", init);
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = {
+    escapeHtml,
+    formatNumber,
+    normalizeText,
+    sanitizeUrl,
+    parseFromYear,
+    validateFromYear,
+    getSortForTab,
+    buildApiUrl,
+    getWorkLink,
+    getOaInfo,
+    formatAuthors,
+    getVenueName,
+    getTopicTags,
+    buildAbstractText,
+    getSubfieldNumericId,
+    workMatchesPreferences,
+    scoreWork,
+    sortWorksForYou,
+    renderTags
+  };
+}
+
+
+
+
+

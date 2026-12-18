@@ -1,0 +1,9 @@
+{
+  "name": "opencc",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Explorador minimalista de artigos científicos de Ciência da Computação via OpenAlex.",
+  "scripts": {
+    "test": "node --test tests"
+  }
+}

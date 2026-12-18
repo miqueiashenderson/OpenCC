@@ -1,0 +1,218 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const core = require("../app.js");
+
+test("escapeHtml escapa caracteres especiais", function () {
+  const result = core.escapeHtml("<script>alert('x')</script> & \"teste\"");
+  assert.equal(result, "&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt; &amp; &quot;teste&quot;");
+});
+
+test("normalizeText remove espaços e trata valores nulos", function () {
+  assert.equal(core.normalizeText("  computação  "), "computação");
+  assert.equal(core.normalizeText(null), "");
+  assert.equal(core.normalizeText(undefined), "");
+});
+
+test("parseFromYear aceita apenas ano de quatro dígitos na faixa válida", function () {
+  const currentYear = new Date().getFullYear();
+  assert.equal(core.parseFromYear("2020"), "2020");
+  assert.equal(core.parseFromYear(String(currentYear)), String(currentYear));
+  assert.equal(core.parseFromYear("1899"), "");
+  assert.equal(core.parseFromYear(String(currentYear + 1)), "");
+  assert.equal(core.parseFromYear("20"), "");
+  assert.equal(core.parseFromYear("abc"), "");
+});
+
+test("validateFromYear aceita vazio e informa mensagem para ano inválido", function () {
+  assert.deepEqual(core.validateFromYear(""), { isValid: true, year: "", message: "" });
+  const invalid = core.validateFromYear("20");
+  assert.equal(invalid.isValid, false);
+  assert.equal(invalid.year, "");
+  assert.match(invalid.message, /Informe um ano entre/);
+});
+
+test("sanitizeUrl aceita apenas http e https", function () {
+  assert.equal(core.sanitizeUrl("https://openalex.org/W123"), "https://openalex.org/W123");
+  assert.equal(core.sanitizeUrl("http://example.com"), "http://example.com/");
+  assert.equal(core.sanitizeUrl("javascript:alert(1)"), "");
+  assert.equal(core.sanitizeUrl(""), "");
+});
+
+test("buildApiUrl monta filtros, ordenação, paginação e select", function () {
+  const url = core.buildApiUrl({
+    query: "memory forensics",
+    subfield: "1705",
+    sort: "relevance_score:desc",
+    fromYear: "2020",
+    oaOnly: true,
+    page: 2
+  });
+  const parsed = new URL(url);
+  assert.equal(parsed.origin + parsed.pathname, "https://api.openalex.org/works");
+  assert.equal(parsed.searchParams.get("search"), "memory forensics");
+  assert.equal(parsed.searchParams.get("sort"), "relevance_score:desc");
+  assert.equal(parsed.searchParams.get("page"), "2");
+  assert.equal(parsed.searchParams.get("per-page"), "10");
+  assert.match(parsed.searchParams.get("filter"), /primary_topic\.subfield\.id:subfields\/1705/);
+  assert.match(parsed.searchParams.get("filter"), /from_publication_date:2020-01-01/);
+  assert.match(parsed.searchParams.get("filter"), /open_access\.is_oa:true/);
+  assert.match(parsed.searchParams.get("select"), /abstract_inverted_index/);
+});
+
+test("buildApiUrl troca relevância por citações quando não há busca", function () {
+  const url = core.buildApiUrl({
+    query: "",
+    subfield: "",
+    sort: "relevance_score:desc",
+    fromYear: "",
+    oaOnly: false,
+    page: 1
+  });
+  const parsed = new URL(url);
+  assert.equal(parsed.searchParams.get("sort"), "cited_by_count:desc");
+  assert.equal(parsed.searchParams.get("filter"), "primary_topic.field.id:17");
+});
+
+test("getOaInfo não expõe link de acesso aberto quando o artigo é fechado", function () {
+  const closed = core.getOaInfo({
+    open_access: { is_oa: false, oa_url: "" },
+    best_oa_location: { landing_page_url: "https://example.com/fulltext" }
+  });
+  assert.equal(closed.isOpen, false);
+  assert.equal(closed.url, "");
+
+  const open = core.getOaInfo({
+    open_access: { is_oa: true, oa_url: "https://example.com/paper.pdf" },
+    best_oa_location: null
+  });
+  assert.equal(open.isOpen, true);
+  assert.equal(open.url, "https://example.com/paper.pdf");
+});
+
+test("getOaInfo usa best_oa_location como fallback para artigo aberto", function () {
+  const open = core.getOaInfo({
+    open_access: { is_oa: true, oa_url: "" },
+    best_oa_location: { landing_page_url: "", pdf_url: "https://example.com/paper.pdf" }
+  });
+  assert.equal(open.isOpen, true);
+  assert.equal(open.url, "https://example.com/paper.pdf");
+});
+
+test("formatAuthors limita em quatro nomes e informa o restante", function () {
+  const authorships = [
+    { author: { display_name: "A" } },
+    { author: { display_name: "B" } },
+    { author: { display_name: "C" } },
+    { author: { display_name: "D" } },
+    { author: { display_name: "E" } }
+  ];
+  assert.equal(core.formatAuthors(authorships), "A, B, C, D +1");
+  assert.equal(core.formatAuthors([]), "Autores não informados");
+});
+
+test("buildAbstractText reconstrói o resumo a partir do índice invertido", function () {
+  const abstractText = core.buildAbstractText({
+    "dados": [3],
+    "Acesso": [0],
+    "aberto": [1],
+    "aos": [2]
+  });
+  assert.equal(abstractText, "Acesso aberto aos dados");
+  assert.equal(core.buildAbstractText(null), "");
+});
+
+test("getTopicTags evita tópicos duplicados e destaca o subcampo principal", function () {
+  const tags = core.getTopicTags({
+    primary_topic: {
+      subfield: { id: "subfields/1702", display_name: "Inteligência Artificial" }
+    },
+    topics: [
+      { display_name: "Machine Learning", subfield: { id: "subfields/1702" } },
+      { display_name: "Machine Learning", subfield: { id: "subfields/1702" } }
+    ]
+  });
+  assert.equal(tags.length, 1);
+  assert.equal(tags[0].kind, "subfield");
+  assert.equal(tags[0].label, "Inteligência Artificial");
+});
+
+test("renderTags escapa o conteúdo dos rótulos", function () {
+  const html = core.renderTags([{ label: "<b>Teste</b>", kind: "topic" }]);
+  assert.equal(html, '<span class="tag">&lt;b&gt;Teste&lt;/b&gt;</span>');
+});
+
+test("getSortForTab escolhe ordenação coerente para cada aba", function () {
+  assert.equal(core.getSortForTab("for-you", ""), "publication_date:desc");
+  assert.equal(core.getSortForTab("for-you", "redes"), "relevance_score:desc");
+  assert.equal(core.getSortForTab("recent", "redes"), "publication_date:desc");
+  assert.equal(core.getSortForTab("cited", "redes"), "cited_by_count:desc");
+});
+
+test("buildApiUrl aceita cursor e subcampos preferidos", function () {
+  const url = core.buildApiUrl({
+    query: "",
+    subfield: "",
+    sort: "publication_date:desc",
+    fromYear: "",
+    oaOnly: false,
+    cursor: "*",
+    preferredSubfields: ["1702", "1712"]
+  });
+  const parsed = new URL(url);
+  assert.equal(parsed.searchParams.get("cursor"), "*");
+  assert.equal(parsed.searchParams.get("page"), null);
+  assert.equal(parsed.searchParams.get("filter"), "primary_topic.subfield.id:subfields/1702|subfields/1712");
+});
+
+test("configuração de subcampo manual tem prioridade sobre preferências", function () {
+  const url = core.buildApiUrl({
+    query: "",
+    subfield: "1705",
+    sort: "publication_date:desc",
+    fromYear: "",
+    oaOnly: false,
+    cursor: "*",
+    preferredSubfields: ["1702"]
+  });
+  const parsed = new URL(url);
+  assert.equal(parsed.searchParams.get("filter"), "primary_topic.subfield.id:subfields/1705");
+});
+
+test("getSubfieldNumericId extrai o identificador numérico do subcampo", function () {
+  assert.equal(core.getSubfieldNumericId("subfields/1702"), "1702");
+  assert.equal(core.getSubfieldNumericId("https://openalex.org/subfields/1712"), "1712");
+  assert.equal(core.getSubfieldNumericId(""), "");
+});
+
+test("workMatchesPreferences identifica afinidade pelo subcampo principal ou tópicos", function () {
+  const work = {
+    primary_topic: { subfield: { id: "subfields/1702" } },
+    topics: [{ subfield: { id: "subfields/1705" } }]
+  };
+  assert.equal(core.workMatchesPreferences(work, ["1702"]), true);
+  assert.equal(core.workMatchesPreferences(work, ["1705"]), true);
+  assert.equal(core.workMatchesPreferences(work, ["1708"]), false);
+});
+
+test("sortWorksForYou prioriza afinidade com temas preferidos", function () {
+  const currentYear = new Date().getFullYear();
+  const works = [
+    {
+      id: "w1",
+      publication_year: currentYear,
+      cited_by_count: 2,
+      primary_topic: { subfield: { id: "subfields/1705" } },
+      open_access: { is_oa: false }
+    },
+    {
+      id: "w2",
+      publication_year: currentYear - 15,
+      cited_by_count: 0,
+      primary_topic: { subfield: { id: "subfields/1702" } },
+      open_access: { is_oa: false }
+    }
+  ];
+  const sorted = core.sortWorksForYou(works, ["1702"]);
+  assert.equal(sorted[0].id, "w2");
+});
+
