@@ -10,6 +10,7 @@ const OPENALEX_MAILTO = "";
 const ARXIV_DEFAULT_PROXY = "/api/arxiv";
 const ARXIV_PER_PAGE = 10;
 const ARXIV_CATEGORY_ALL = "cs.*";
+const MERGED_MAX_ROUNDS = 4;
 
 const ATOM_NS = "http://www.w3.org/2005/Atom";
 const OPENSEARCH_NS = "http://a9.com/-/spec/opensearch/1.1/";
@@ -93,6 +94,15 @@ const appState = {
   nextCursor: "",
   nextPage: 0,
   pendingRetry: "",
+  mergedBuffer: [],
+  mergedSeen: new Set(),
+  mergedOpenAlexPage: 1,
+  mergedOpenAlexCursor: "",
+  mergedArxivStart: 0,
+  mergedOpenAlexTotal: 0,
+  mergedArxivTotal: 0,
+  mergedExhausted: { openalex: false, arxiv: false },
+  authorFilter: { id: "", name: "" },
   feedWorks: [],
   worksById: new Map(),
   savedWorks: new Map(),
@@ -133,7 +143,9 @@ function getElements() {
       clearBtn: document.getElementById("clear-btn"),
       feedTabs: document.querySelectorAll(".feed-tab"),
       citedTab: document.querySelector('[data-feed-tab="cited"]'),
-      sourceSelect: document.getElementById("source-select"),
+      authorFilterBar: document.getElementById("author-filter-bar"),
+      authorFilterName: document.getElementById("author-filter-name"),
+      clearAuthorFilterBtn: document.getElementById("clear-author-filter-btn"),
       savedTools: document.getElementById("saved-tools"),
       exportSavedBtn: document.getElementById("export-saved-btn"),
       importSavedInput: document.getElementById("import-saved-input"),
@@ -334,7 +346,7 @@ function readFormState(cursorValue, pageValue) {
     page: page,
     cursor: cursorValue,
     tab: appState.activeTab,
-    source: getSelectedSource(),
+    authorFilter: appState.authorFilter,
     preferredSubfields: []
   };
 
@@ -387,17 +399,6 @@ function getArxivConfig() {
   return { proxyUrl: proxyUrl };
 }
 
-function getSelectedSource() {
-  let source = "openalex";
-  const elements = getElements();
-
-  if (elements.sourceSelect !== null && elements.sourceSelect !== undefined && elements.sourceSelect.value === "arxiv") {
-    source = "arxiv";
-  }
-
-  return source;
-}
-
 function buildApiUrl(formState, openAlexConfig) {
   const params = new URLSearchParams();
   const filters = [];
@@ -435,6 +436,17 @@ function buildApiUrl(formState, openAlexConfig) {
 
   if (formState.oaOnly === true) {
     filters.push("open_access.is_oa:true");
+  }
+
+  if (formState.authorFilter !== null && formState.authorFilter !== undefined) {
+    const authorId = normalizeText(formState.authorFilter.id);
+    const authorName = normalizeText(formState.authorFilter.name);
+
+    if (authorId !== "") {
+      filters.push("authorships.author.id:" + authorId);
+    } else if (authorName !== "") {
+      filters.push("raw_author_name.search:" + authorName);
+    }
   }
 
   params.set("filter", filters.join(","));
@@ -537,17 +549,28 @@ function buildArxivUrl(formState, arxivConfig) {
   const parts = [buildArxivCategoryExpression(formState)];
   const query = normalizeText(formState.query).replace(/["\\]/g, " ").replace(/\s+/g, " ").trim();
   const sort = getArxivSort(formState.tab, query);
-  let page = 1;
+  let start = 0;
 
   if (config === undefined || config === null) {
     config = getArxivConfig();
   }
-  if (typeof formState.page === "number" && formState.page > 0) {
-    page = formState.page;
+  if (typeof formState.arxivStart === "number" && formState.arxivStart >= 0) {
+    start = formState.arxivStart;
+  } else {
+    if (typeof formState.page === "number" && formState.page > 0) {
+      start = (formState.page - 1) * ARXIV_PER_PAGE;
+    }
   }
 
   if (query !== "") {
     parts.push('all:"' + query + '"');
+  }
+
+  if (formState.authorFilter !== null && formState.authorFilter !== undefined) {
+    const authorName = normalizeText(formState.authorFilter.name).replace(/["\\]/g, " ").replace(/\s+/g, " ").trim();
+    if (authorName !== "") {
+      parts.push('au:"' + authorName + '"');
+    }
   }
 
   const dateExpression = buildArxivDateExpression(formState.fromYear);
@@ -556,7 +579,7 @@ function buildArxivUrl(formState, arxivConfig) {
   }
 
   params.set("search_query", parts.join(" AND "));
-  params.set("start", String((page - 1) * ARXIV_PER_PAGE));
+  params.set("start", String(start));
   params.set("max_results", String(ARXIV_PER_PAGE));
   params.set("sortBy", sort.sortBy);
   params.set("sortOrder", sort.sortOrder);
@@ -573,6 +596,139 @@ function getNextPage(currentPage, totalCount, worksCount) {
   }
 
   return nextPage;
+}
+
+function getWorkDedupKey(work) {
+  let result = "";
+
+  if (work !== null && work !== undefined) {
+    let doi = normalizeText(work.doi).toLowerCase();
+    doi = doi.replace(/^https?:\/\/(dx\.)?doi\.org\//, "").trim();
+
+    if (doi !== "") {
+      result = "doi:" + doi;
+    } else {
+      let title = normalizeText(work.display_name).toLowerCase();
+      title = title.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      title = title.replace(/[^a-z0-9\s]/g, "").replace(/\s+/g, " ").trim();
+      if (title !== "") {
+        result = "title:" + title;
+      } else {
+        result = "id:" + normalizeText(work.id);
+      }
+    }
+  }
+
+  return result;
+}
+
+function getWorkSortDate(work) {
+  let result = "";
+
+  if (work !== null && work !== undefined) {
+    const date = normalizeText(work.publication_date);
+    if (/^\d{4}-\d{2}-\d{2}/.test(date) === true) {
+      result = date.slice(0, 10);
+    } else if (typeof work.publication_year === "number") {
+      result = String(work.publication_year) + "-01-01";
+    }
+  }
+
+  return result;
+}
+
+function sortMergedWorks(works) {
+  const result = works.slice();
+
+  result.sort(function (first, second) {
+    const firstDate = getWorkSortDate(first);
+    const secondDate = getWorkSortDate(second);
+    let order = 0;
+
+    if (firstDate > secondDate) {
+      order = -1;
+    } else if (firstDate < secondDate) {
+      order = 1;
+    } else {
+      const firstTitle = normalizeText(first.display_name).toLowerCase();
+      const secondTitle = normalizeText(second.display_name).toLowerCase();
+      if (firstTitle < secondTitle) {
+        order = -1;
+      } else if (firstTitle > secondTitle) {
+        order = 1;
+      }
+    }
+
+    return order;
+  });
+
+  return result;
+}
+
+function appendMergedWorks(target, works, seen) {
+  let index = 0;
+
+  while (index < works.length) {
+    const work = works[index];
+    const key = getWorkDedupKey(work);
+
+    if (seen.has(key) === false) {
+      seen.add(key);
+      target.push(work);
+    }
+
+    index = index + 1;
+  }
+
+  return target;
+}
+
+function mergeWorks(openAlexWorks, arxivWorks, seen) {
+  const result = [];
+  appendMergedWorks(result, openAlexWorks, seen);
+  appendMergedWorks(result, arxivWorks, seen);
+  return sortMergedWorks(result);
+}
+
+function resetMergedState() {
+  appState.mergedBuffer = [];
+  appState.mergedSeen = new Set();
+  appState.mergedOpenAlexPage = 1;
+  appState.mergedOpenAlexCursor = "";
+  appState.mergedArxivStart = 0;
+  appState.mergedOpenAlexTotal = 0;
+  appState.mergedArxivTotal = 0;
+  appState.mergedExhausted = { openalex: false, arxiv: false };
+}
+
+function hasUnfetchedSource() {
+  let result = false;
+
+  if (appState.mergedExhausted.openalex === false || appState.mergedExhausted.arxiv === false) {
+    result = true;
+  }
+
+  return result;
+}
+
+function getMergedTotal() {
+  let result = appState.mergedOpenAlexTotal;
+
+  if (Number.isFinite(appState.mergedArxivTotal) === true) {
+    result = result + appState.mergedArxivTotal;
+  }
+
+  return result;
+}
+
+function addMergedWorks(openAlexWorks, arxivWorks) {
+  appState.mergedBuffer = mergeWorks(openAlexWorks, arxivWorks, appState.mergedSeen);
+}
+
+function takeMergedWorks(count) {
+  const result = appState.mergedBuffer.slice(0, count);
+  appState.mergedBuffer = appState.mergedBuffer.slice(count);
+  return result;
 }
 
 function getWorkLink(work) {
@@ -618,6 +774,56 @@ function getOaInfo(work) {
   }
 
   return info;
+}
+
+function getAuthorIdentity(authorship) {
+  let result = { id: "", name: "" };
+
+  if (authorship !== null && authorship !== undefined && authorship.author !== null && authorship.author !== undefined) {
+    result.name = normalizeText(authorship.author.display_name);
+    result.id = normalizeText(authorship.author.id);
+  }
+
+  return result;
+}
+
+function buildAuthorsHtml(authorships) {
+  let result = "Autores não informados";
+
+  if (Array.isArray(authorships) === true && authorships.length > 0) {
+    const links = [];
+    const maxAuthors = 4;
+    let index = 0;
+    let limit = authorships.length;
+
+    if (limit > maxAuthors) {
+      limit = maxAuthors;
+    }
+
+    while (index < limit) {
+      const identity = getAuthorIdentity(authorships[index]);
+      if (identity.name !== "") {
+        links.push(
+          '<button type="button" class="author-link" data-action="author"' +
+            ' data-author-id="' + escapeHtml(identity.id) + '"' +
+            ' data-author-name="' + escapeHtml(identity.name) + '"' +
+            ' aria-label="Ver artigos de ' + escapeHtml(identity.name) + '">' +
+            escapeHtml(identity.name) +
+          "</button>"
+        );
+      }
+      index = index + 1;
+    }
+
+    if (links.length > 0) {
+      result = links.join(", ");
+      if (authorships.length > maxAuthors) {
+        result = result + " +" + String(authorships.length - maxAuthors);
+      }
+    }
+  }
+
+  return result;
 }
 
 function formatAuthors(authorships) {
@@ -2171,7 +2377,7 @@ function buildWorkCardHtml(work, position) {
   if (link === "") {
     link = sanitizeUrl(work.id);
   }
-  const authors = escapeHtml(formatAuthors(work.authorships));
+  const authors = buildAuthorsHtml(work.authorships);
   const venue = escapeHtml(getVenueName(work));
   const yearValue = work.publication_year;
   let yearText = "s/d";
@@ -2438,15 +2644,10 @@ function createOgObserver() {
 function renderLoading() {
   const elements = getElements();
   const skeletons = [];
-  let sourceName = "OpenAlex";
   let index = 0;
 
-  if (getSelectedSource() === "arxiv") {
-    sourceName = "arXiv";
-  }
-
   elements.statusBanner.className = "status-banner is-visible is-loading";
-  elements.statusBanner.textContent = "Buscando artigos no " + sourceName + "...";
+  elements.statusBanner.textContent = "Buscando artigos no OpenAlex e no arXiv...";
   elements.resultsMeta.textContent = "Carregando...";
   elements.resultsList.className = "results-list";
 
@@ -2486,6 +2687,12 @@ function renderErrorBanner(message) {
   elements.statusBanner.innerHTML =
     '<span class="status-message">' + escapeHtml(message) + "</span>" +
     '<button type="button" class="btn-retry" data-action="retry">Tentar novamente</button>';
+}
+
+function renderWarningBanner(message) {
+  const elements = getElements();
+  elements.statusBanner.className = "status-banner is-visible";
+  elements.statusBanner.textContent = message;
 }
 
 function renderError(message) {
@@ -3158,6 +3365,140 @@ async function fetchWorks(url, signal) {
   return result;
 }
 
+function buildOpenAlexMergedUrl(formState) {
+  const state = Object.assign({}, formState);
+  state.page = appState.mergedOpenAlexPage;
+
+  if (appState.mergedOpenAlexCursor !== "") {
+    state.cursor = appState.mergedOpenAlexCursor;
+  } else if (hasOpenAlexApiKey() === true) {
+    state.cursor = "*";
+  } else {
+    state.cursor = null;
+  }
+
+  return buildApiUrl(state, getOpenAlexConfig());
+}
+
+function updateOpenAlexCursor(meta, returnedCount) {
+  let nextCursor = "";
+
+  if (meta !== null && meta !== undefined && typeof meta.next_cursor === "string") {
+    nextCursor = meta.next_cursor;
+  }
+
+  if (nextCursor !== "") {
+    appState.mergedOpenAlexCursor = nextCursor;
+  } else {
+    appState.mergedOpenAlexCursor = "";
+    appState.mergedOpenAlexPage = appState.mergedOpenAlexPage + 1;
+  }
+
+  if (returnedCount < PER_PAGE || appState.mergedOpenAlexPage * PER_PAGE >= MAX_PAGINATION_RESULTS) {
+    appState.mergedExhausted.openalex = true;
+  }
+}
+
+async function fetchMergedFeed(formState, signal) {
+  let result = { ok: false, error: "", warning: "" };
+  let round = 0;
+  let anySuccess = false;
+  let abortedError = "";
+  const errors = [];
+
+  while (round < MERGED_MAX_ROUNDS && appState.mergedBuffer.length < PER_PAGE && hasUnfetchedSource() === true && abortedError === "") {
+    const fetchOpenAlex = appState.mergedExhausted.openalex === false;
+    const fetchArxiv = appState.mergedExhausted.arxiv === false;
+    const jobs = [];
+
+    if (fetchOpenAlex === true) {
+      jobs.push(fetchWorks(buildOpenAlexMergedUrl(formState), signal));
+    }
+    if (fetchArxiv === true) {
+      jobs.push(fetchArxivFeed(buildArxivUrl(Object.assign({}, formState, { arxivStart: appState.mergedArxivStart }), getArxivConfig()), signal));
+    }
+
+    const responses = await Promise.all(jobs);
+    let responseIndex = 0;
+    let openAlexResponse = null;
+    let arxivResponse = null;
+    let openAlexWorks = [];
+    let arxivWorks = [];
+
+    if (fetchOpenAlex === true) {
+      openAlexResponse = responses[responseIndex];
+      responseIndex = responseIndex + 1;
+    }
+    if (fetchArxiv === true) {
+      arxivResponse = responses[responseIndex];
+    }
+
+    if (openAlexResponse !== null && openAlexResponse.ok === true) {
+      anySuccess = true;
+      const data = openAlexResponse.data;
+
+      if (data !== null && data !== undefined) {
+        if (Array.isArray(data.results) === true) {
+          openAlexWorks = data.results;
+        }
+        if (data.meta !== null && data.meta !== undefined && typeof data.meta.count === "number") {
+          appState.mergedOpenAlexTotal = data.meta.count;
+        }
+        updateOpenAlexCursor(data.meta, openAlexWorks.length);
+      }
+    } else if (openAlexResponse !== null) {
+      if (openAlexResponse.aborted === true) {
+        abortedError = openAlexResponse.error;
+      } else {
+        appState.mergedExhausted.openalex = true;
+        errors.push("OpenAlex: " + openAlexResponse.error);
+      }
+    }
+
+    if (arxivResponse !== null && arxivResponse.ok === true) {
+      anySuccess = true;
+      const data = arxivResponse.data;
+
+      if (data !== null && data !== undefined) {
+        if (Array.isArray(data.results) === true) {
+          arxivWorks = data.results;
+        }
+        if (data.meta !== null && data.meta !== undefined && typeof data.meta.count === "number") {
+          appState.mergedArxivTotal = data.meta.count;
+        }
+        appState.mergedArxivStart = appState.mergedArxivStart + arxivWorks.length;
+        if (arxivWorks.length < ARXIV_PER_PAGE || appState.mergedArxivStart >= 30000) {
+          appState.mergedExhausted.arxiv = true;
+        }
+      }
+    } else if (arxivResponse !== null) {
+      if (arxivResponse.aborted === true) {
+        abortedError = arxivResponse.error;
+      } else {
+        appState.mergedExhausted.arxiv = true;
+        errors.push("arXiv: " + arxivResponse.error);
+      }
+    }
+
+    addMergedWorks(openAlexWorks, arxivWorks);
+    round = round + 1;
+  }
+
+  if (abortedError !== "") {
+    result = { ok: false, error: abortedError, warning: "" };
+  } else if (anySuccess === true) {
+    result = { ok: true, error: "", warning: errors.join(" ") };
+  } else {
+    result = {
+      ok: false,
+      error: errors.join(" ") || "Não foi possível carregar os artigos.",
+      warning: ""
+    };
+  }
+
+  return result;
+}
+
 function syncUrl(formState) {
   if (typeof window !== "undefined" && window.history !== undefined && typeof window.history.replaceState === "function") {
     const params = new URLSearchParams();
@@ -3176,8 +3517,11 @@ function syncUrl(formState) {
     if (formState.oaOnly === true) {
       params.set("oa", "1");
     }
-    if (formState.source === "arxiv") {
-      params.set("source", "arxiv");
+    if (appState.authorFilter.id !== "") {
+      params.set("author_id", appState.authorFilter.id);
+      params.set("author_name", appState.authorFilter.name);
+    } else if (appState.authorFilter.name !== "") {
+      params.set("author_name", appState.authorFilter.name);
     }
 
     const queryString = params.toString();
@@ -3209,10 +3553,21 @@ function restoreStateFromUrl() {
     const sort = params.get("sort");
     const fromYear = params.get("from");
     const oa = params.get("oa");
-    const source = params.get("source");
+    const authorId = params.get("author_id");
+    const authorName = params.get("author_name");
 
-    if (source === "arxiv" && elements.sourceSelect !== null && elements.sourceSelect !== undefined) {
-      elements.sourceSelect.value = "arxiv";
+    if (authorId !== null || authorName !== null) {
+      let restoredId = "";
+      let restoredName = "";
+
+      if (authorId !== null) {
+        restoredId = authorId;
+      }
+      if (authorName !== null) {
+        restoredName = authorName;
+      }
+
+      appState.authorFilter = { id: restoredId, name: restoredName };
     }
     if (query !== null) {
       elements.queryInput.value = query;
@@ -3230,6 +3585,9 @@ function restoreStateFromUrl() {
       } else if (sort === "relevance_score:desc") {
         appState.activeTab = "for-you";
       }
+    }
+    if (appState.activeTab === "cited") {
+      appState.activeTab = "recent";
     }
     if (fromYear !== null && parseFromYear(fromYear) !== "") {
       elements.fromYearInput.value = fromYear;
@@ -3635,38 +3993,55 @@ function updateActiveTabUI() {
   }
 }
 
-function updateSourceUI() {
+function updateAuthorFilterUI() {
   const elements = getElements();
-  let isArxiv = false;
+  const name = normalizeText(appState.authorFilter.name);
 
-  if (getSelectedSource() === "arxiv") {
-    isArxiv = true;
-  }
-
-  if (elements.citedTab !== null && elements.citedTab !== undefined) {
-    elements.citedTab.disabled = isArxiv;
-    if (isArxiv === true) {
-      elements.citedTab.setAttribute("aria-disabled", "true");
-      elements.citedTab.title = "O arXiv não informa contagem de citações.";
-    } else {
-      elements.citedTab.removeAttribute("aria-disabled");
-      elements.citedTab.removeAttribute("title");
+  if (name === "" || elements.authorFilterBar === null || elements.authorFilterBar === undefined) {
+    if (elements.authorFilterBar !== null && elements.authorFilterBar !== undefined) {
+      elements.authorFilterBar.hidden = true;
     }
-  }
-
-  if (isArxiv === true && appState.activeTab === "cited") {
-    appState.activeTab = "recent";
-    updateActiveTabUI();
+  } else {
+    elements.authorFilterBar.hidden = false;
+    elements.authorFilterName.textContent = name;
   }
 }
 
-function handleSourceChange() {
-  updateSourceUI();
+function applyAuthorFilter(id, name) {
+  appState.authorFilter = {
+    id: normalizeText(id),
+    name: normalizeText(name)
+  };
+  updateAuthorFilterUI();
+  if (appState.activeTab === "saved") {
+    appState.activeTab = "for-you";
+    updateActiveTabUI();
+  }
   triggerSearchNow();
 }
 
+function clearAuthorFilter() {
+  appState.authorFilter = { id: "", name: "" };
+  updateAuthorFilterUI();
+  triggerSearchNow();
+}
+
+function disableCitedTab() {
+  const elements = getElements();
+
+  if (elements.citedTab !== null && elements.citedTab !== undefined) {
+    elements.citedTab.disabled = true;
+    elements.citedTab.setAttribute("aria-disabled", "true");
+    elements.citedTab.title = "Indisponível: as fontes mescladas não têm contagem de citações unificada.";
+  }
+
+  if (appState.activeTab === "cited") {
+    appState.activeTab = "recent";
+  }
+}
+
 function setActiveTab(tab) {
-  if (FEED_TABS.includes(tab) === true && tab !== appState.activeTab) {
+  if (tab !== "cited" && FEED_TABS.includes(tab) === true && tab !== appState.activeTab) {
     appState.activeTab = tab;
     updateActiveTabUI();
     if (tab !== "saved") {
@@ -3786,17 +4161,7 @@ async function requestFeedPage(cursorValue, pageValue, append) {
   if (yearValidation.isValid === true) {
     const requestId = appState.lastRequestId + 1;
     const formState = readFormState(cursorValue, pageValue);
-    const isArxiv = formState.source === "arxiv";
-    let url = "";
-
-    if (isArxiv === true) {
-      url = buildArxivUrl(formState);
-    } else {
-      url = buildApiUrl(formState);
-    }
-
     const appendMode = append === true;
-    const cursorMode = cursorValue !== null && cursorValue !== undefined && isArxiv === false;
     let shouldApply = false;
 
     if (appState.activeController !== null) {
@@ -3826,12 +4191,7 @@ async function requestFeedPage(cursorValue, pageValue, append) {
       controller.abort();
     }, REQUEST_TIMEOUT_MS);
 
-    let response = null;
-    if (isArxiv === true) {
-      response = await fetchArxivFeed(url, controller.signal);
-    } else {
-      response = await fetchWorks(url, controller.signal);
-    }
+    const response = await fetchMergedFeed(formState, controller.signal);
     window.clearTimeout(timeoutId);
 
     if (requestId === appState.lastRequestId) {
@@ -3847,37 +4207,19 @@ async function requestFeedPage(cursorValue, pageValue, append) {
       elements.resultsSection.setAttribute("aria-busy", "false");
 
       if (response.ok === true) {
-        const data = response.data;
-        let works = [];
-        let meta = { count: 0 };
-        let nextCursor = "";
-        let nextPage = 0;
-        let totalCount = 0;
+        const works = takeMergedWorks(PER_PAGE);
+        const meta = { count: getMergedTotal() };
+        let hasMore = false;
 
-        if (data !== null && data !== undefined) {
-          if (Array.isArray(data.results) === true) {
-            works = data.results;
-          }
-          if (data.meta !== null && data.meta !== undefined) {
-            meta = data.meta;
-            if (typeof meta.count === "number") {
-              totalCount = meta.count;
-            }
-            if (cursorMode === true && meta.next_cursor !== null && meta.next_cursor !== undefined) {
-              nextCursor = String(meta.next_cursor);
-            }
-          }
+        if (appState.mergedBuffer.length > 0 || hasUnfetchedSource() === true) {
+          hasMore = true;
         }
 
-        if (cursorMode === false) {
-          nextPage = getNextPage(formState.page, totalCount, works.length);
-        }
-
-        appState.nextCursor = nextCursor;
-        appState.nextPage = nextPage;
-
-        if (appState.activeTab === "for-you" && formState.query === "") {
-          works = sortWorksForYou(works, appState.preferredSubfields);
+        appState.nextCursor = "";
+        if (hasMore === true) {
+          appState.nextPage = formState.page + 1;
+        } else {
+          appState.nextPage = 0;
         }
 
         if (appendMode === true) {
@@ -3886,7 +4228,6 @@ async function requestFeedPage(cursorValue, pageValue, append) {
           registerWorks(newWorks);
           appState.feedWorks = appState.feedWorks.concat(newWorks);
           appendResults(newWorks, startIndex);
-          updateMeta(meta);
         } else {
           registerWorks(works);
           appState.feedWorks = works;
@@ -3896,9 +4237,15 @@ async function requestFeedPage(cursorValue, pageValue, append) {
             renderResults(works);
           }
           appState.hasCompletedSearch = true;
-          updateMeta(meta);
         }
+
+        updateMeta(meta);
         appState.pendingRetry = "";
+
+        if (response.warning !== "") {
+          renderWarningBanner(response.warning);
+        }
+
         updateLoadMoreState();
       } else {
         if (appendMode === true) {
@@ -3923,17 +4270,13 @@ async function performSearch() {
   if (appState.activeTab === "saved") {
     renderSavedFeed();
   } else {
+    resetMergedState();
     appState.feedWorks = [];
     appState.worksById = new Map();
     appState.nextCursor = "";
     appState.nextPage = 0;
     appState.pendingRetry = "";
-
-    if (hasOpenAlexApiKey() === true && getSelectedSource() !== "arxiv") {
-      await requestFeedPage("*", 1, false);
-    } else {
-      await requestFeedPage(null, 1, false);
-    }
+    await requestFeedPage(null, 1, false);
   }
 }
 
@@ -3978,6 +4321,8 @@ function handleClear() {
   elements.subfieldSelect.value = "";
   elements.fromYearInput.value = "";
   elements.oaOnlyInput.checked = false;
+  appState.authorFilter = { id: "", name: "" };
+  updateAuthorFilterUI();
   updateYearError(validateFromYear(""));
   savePreferencesToServer();
   triggerSearchNow();
@@ -4066,7 +4411,10 @@ function handleResultsListClick(event) {
 
     if (actionButton !== null) {
       const action = actionButton.getAttribute("data-action");
-      const actionKey = action + ":" + workId;
+      let actionKey = action + ":" + workId;
+      if (action === "author") {
+        actionKey = "author:" + normalizeText(actionButton.getAttribute("data-author-id")) + ":" + normalizeText(actionButton.getAttribute("data-author-name"));
+      }
       const now = Date.now();
       let shouldHandle = true;
       if (appState.lastActionKey === actionKey && now - appState.lastActionTime < 350) {
@@ -4075,22 +4423,25 @@ function handleResultsListClick(event) {
       if (shouldHandle === true) {
         appState.lastActionKey = actionKey;
         appState.lastActionTime = now;
-      if (action === "toggle-preview") {
-        togglePreview(actionButton);
-        if (workId !== "") {
-          markWorkAsRead(workId);
+
+        if (action === "author") {
+          applyAuthorFilter(actionButton.getAttribute("data-author-id"), actionButton.getAttribute("data-author-name"));
+        } else if (action === "toggle-preview") {
+          togglePreview(actionButton);
+          if (workId !== "") {
+            markWorkAsRead(workId);
+          }
+        } else if (action === "clear-filters") {
+          handleClear();
+        } else if (action === "go-for-you") {
+          setActiveTab("for-you");
+        } else if (action === "toggle-save") {
+          toggleSavedWork(workId);
+        } else if (action === "toggle-read") {
+          toggleReadWork(workId);
+        } else if (action === "share-work") {
+          shareWork(workId);
         }
-      } else if (action === "clear-filters") {
-        handleClear();
-      } else if (action === "go-for-you") {
-        setActiveTab("for-you");
-      } else if (action === "toggle-save") {
-        toggleSavedWork(workId);
-      } else if (action === "toggle-read") {
-        toggleReadWork(workId);
-      } else if (action === "share-work") {
-        shareWork(workId);
-      }
       }
     } else if (link !== null && workId !== "") {
       markWorkAsRead(workId);
@@ -4187,8 +4538,9 @@ function init() {
   loadLocalState();
   restoreStateFromUrl();
   applyTheme(resolveInitialTheme());
+  disableCitedTab();
   updateActiveTabUI();
-  updateSourceUI();
+  updateAuthorFilterUI();
   renderPreferenceChips();
 
   elements.themeToggle.addEventListener("click", handleThemeToggle);
@@ -4199,8 +4551,8 @@ function init() {
   elements.fromYearInput.addEventListener("input", handleYearInput);
   elements.fromYearInput.addEventListener("change", handleYearChange);
   elements.oaOnlyInput.addEventListener("change", handleFilterChange);
-  if (elements.sourceSelect !== null && elements.sourceSelect !== undefined) {
-    elements.sourceSelect.addEventListener("change", handleSourceChange);
+  if (elements.clearAuthorFilterBtn !== null && elements.clearAuthorFilterBtn !== undefined) {
+    elements.clearAuthorFilterBtn.addEventListener("click", clearAuthorFilter);
   }
   elements.resultsList.addEventListener("click", handleResultsListClick);
   elements.statusBanner.addEventListener("click", handleStatusBannerClick);
@@ -4260,9 +4612,16 @@ if (typeof module !== "undefined" && module.exports) {
     arxivEntryToWork,
     parseArxivDocument,
     getNextPage,
+    getWorkDedupKey,
+    getWorkSortDate,
+    sortMergedWorks,
+    mergeWorks,
+    getMergedTotal,
     getWorkLink,
     getOaInfo,
     formatAuthors,
+    getAuthorIdentity,
+    buildAuthorsHtml,
     getVenueName,
     getTopicTags,
     buildAbstractText,

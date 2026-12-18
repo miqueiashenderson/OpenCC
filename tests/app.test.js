@@ -514,3 +514,113 @@ test("parseArxivDocument lê entradas e reconhece respostas de erro", function (
   assert.equal(failed.error, "incorrect id format");
 });
 
+test("getWorkDedupKey prioriza DOI e normaliza acentos no título", function () {
+  assert.equal(
+    core.getWorkDedupKey({ doi: "https://doi.org/10.1234/AbC", display_name: "Outro título" }),
+    "doi:10.1234/abc"
+  );
+  assert.equal(
+    core.getWorkDedupKey({ doi: "", display_name: "Aprendizado Profundo: uma Introdução!" }),
+    "title:aprendizado profundo uma introducao"
+  );
+  assert.equal(
+    core.getWorkDedupKey({ doi: "", display_name: "", id: "https://openalex.org/W1" }),
+    "id:https://openalex.org/W1"
+  );
+});
+
+test("sortMergedWorks ordena por data sem alterar o array original", function () {
+  const works = [
+    { display_name: "B", publication_date: "2024-01-01" },
+    { display_name: "C", publication_year: 2025 },
+    { display_name: "A", publication_date: "2026-03-05", source: "arxiv" }
+  ];
+  const sorted = core.sortMergedWorks(works);
+
+  assert.deepEqual(sorted.map(function (work) { return work.display_name; }), ["A", "C", "B"]);
+  assert.equal(works[0].display_name, "B");
+});
+
+test("mergeWorks remove duplicatas e prioriza o registro do OpenAlex", function () {
+  const openAlexWork = {
+    id: "https://openalex.org/W1",
+    doi: "https://doi.org/10.1/x",
+    display_name: "Artigo comum",
+    publication_date: "2025-01-01",
+    cited_by_count: 12
+  };
+  const arxivWork = {
+    id: "https://arxiv.org/abs/2501.00001",
+    doi: "10.1/x",
+    display_name: "Artigo comum",
+    publication_date: "2025-01-01",
+    cited_by_count: 0,
+    source: "arxiv"
+  };
+  const otherArxivWork = {
+    id: "https://arxiv.org/abs/2502.00002",
+    display_name: "Outro artigo",
+    publication_date: "2026-01-01",
+    source: "arxiv"
+  };
+  const seen = new Set();
+  const merged = core.mergeWorks([openAlexWork], [arxivWork, otherArxivWork], seen);
+
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].id, "https://arxiv.org/abs/2502.00002");
+  assert.equal(merged[1].id, "https://openalex.org/W1");
+
+  const repeated = core.mergeWorks([], [arxivWork], seen);
+  assert.equal(repeated.length, 0);
+});
+
+test("buildApiUrl aplica filtro de autor por id ou por nome", function () {
+  const baseState = {
+    query: "",
+    subfield: "",
+    sort: "publication_date:desc",
+    fromYear: "",
+    oaOnly: false,
+    page: 1
+  };
+  const byId = new URL(core.buildApiUrl(Object.assign({}, baseState, {
+    authorFilter: { id: "https://openalex.org/A123", name: "Ana Silva" }
+  }), { apiKey: "", mailto: "" }));
+  const byName = new URL(core.buildApiUrl(Object.assign({}, baseState, {
+    authorFilter: { id: "", name: "Ana Silva" }
+  }), { apiKey: "", mailto: "" }));
+
+  assert.match(byId.searchParams.get("filter"), /authorships\.author\.id:https:\/\/openalex\.org\/A123/);
+  assert.match(byName.searchParams.get("filter"), /raw_author_name\.search:Ana Silva/);
+});
+
+test("buildArxivUrl usa arxivStart e filtro au", function () {
+  const url = core.buildArxivUrl({
+    query: "",
+    subfield: "1702",
+    tab: "recent",
+    fromYear: "",
+    page: 1,
+    arxivStart: 30,
+    authorFilter: { id: "", name: "Yann LeCun" }
+  }, { proxyUrl: "/api/arxiv" });
+  const params = new URL(url, "https://example.com").searchParams;
+
+  assert.equal(params.get("start"), "30");
+  assert.match(params.get("search_query"), /au:"Yann LeCun"/);
+  assert.match(params.get("search_query"), /cat:cs\.AI/);
+});
+
+test("buildAuthorsHtml gera botões clicáveis e escapa o nome do autor", function () {
+  const html = core.buildAuthorsHtml([
+    { author: { id: "https://openalex.org/A1", display_name: "Ana <Silva>" } },
+    { author: { id: "", display_name: "Bruno Souza" } }
+  ]);
+
+  assert.match(html, /class="author-link"/);
+  assert.match(html, /data-author-id="https:\/\/openalex\.org\/A1"/);
+  assert.match(html, /data-author-name="Ana &lt;Silva&gt;"/);
+  assert.doesNotMatch(html, /<Silva>/);
+  assert.match(html, /data-author-id=""/);
+});
+

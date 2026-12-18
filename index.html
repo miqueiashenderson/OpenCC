@@ -161,26 +161,22 @@
 
       <section class="results-section" id="results-section" aria-label="Resultados" aria-busy="false">
         <div class="feed-toolbar">
-          <div class="feed-toolbar-main">
-            <div class="feed-tabs" role="tablist" aria-label="Modos do feed">
-              <button type="button" class="feed-tab is-active" role="tab" aria-selected="true" data-feed-tab="for-you">Para você</button>
-              <button type="button" class="feed-tab" role="tab" aria-selected="false" data-feed-tab="recent">Recentes</button>
-              <button type="button" class="feed-tab" role="tab" aria-selected="false" data-feed-tab="cited">Mais citados</button>
-              <button type="button" class="feed-tab" role="tab" aria-selected="false" data-feed-tab="saved">Salvos</button>
-            </div>
-            <label class="field source-field" for="source-select">
-              <span class="field-label">Fonte</span>
-              <select id="source-select" class="input input-select source-select">
-                <option value="openalex">OpenAlex</option>
-                <option value="arxiv">arXiv</option>
-              </select>
-            </label>
+          <div class="feed-tabs" role="tablist" aria-label="Modos do feed">
+            <button type="button" class="feed-tab is-active" role="tab" aria-selected="true" data-feed-tab="for-you">Para você</button>
+            <button type="button" class="feed-tab" role="tab" aria-selected="false" data-feed-tab="recent">Recentes</button>
+            <button type="button" class="feed-tab" role="tab" aria-selected="false" data-feed-tab="cited" disabled aria-disabled="true" title="Indisponível: as fontes mescladas não têm contagem de citações unificada.">Mais citados</button>
+            <button type="button" class="feed-tab" role="tab" aria-selected="false" data-feed-tab="saved">Salvos</button>
           </div>
           <div class="saved-tools" id="saved-tools" hidden>
             <button type="button" class="btn-tool" id="export-saved-btn">Exportar JSON</button>
             <label class="btn-tool" for="import-saved-input">Importar JSON</label>
             <input id="import-saved-input" type="file" accept="application/json,.json" hidden>
           </div>
+        </div>
+
+        <div class="author-filter-bar" id="author-filter-bar" hidden>
+          <span>Artigos de <strong id="author-filter-name"></strong></span>
+          <button type="button" class="btn-tool" id="clear-author-filter-btn">Remover filtro</button>
         </div>
 
         <div class="results-header">

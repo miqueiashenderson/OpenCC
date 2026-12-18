@@ -1,10 +1,10 @@
 # OpenCSArticles
 
-OpenCSArticles é um site minimalista ([opencsarticles.vercel.app](https://opencsarticles.vercel.app/)) para explorar artigos científicos de **Ciência da Computação** e seus subtemas, usando as APIs públicas do [OpenAlex](https://openalex.org) e do [arXiv](https://arxiv.org). A fonte é escolhida no seletor **Fonte** na barra do feed.
+OpenCSArticles é um site minimalista ([opencsarticles.vercel.app](https://opencsarticles.vercel.app/)) para explorar artigos científicos de **Ciência da Computação** e seus subtemas, usando as APIs públicas do [OpenAlex](https://openalex.org) e do [arXiv](https://arxiv.org). Os artigos das duas fontes são mesclados em cada busca.
 
 ## O que o projeto faz
 
-- Busca artigos por palavra-chave (com debounce e cancelamento de requisições antigas) em duas fontes: OpenAlex ou arXiv.
+- Busca artigos por palavra-chave (com debounce e cancelamento de requisições antigas), mesclando os artigos do OpenAlex e do arXiv.
 - Consulta o arXiv por proxy próprio (`api/arxiv.js`), já que `export.arxiv.org` não envia cabeçalhos CORS para o navegador.
 - Filtra por subtemas de Ciência da Computação (IA, redes, visão computacional, engenharia de software, etc.).
 - Organiza o conteúdo em um feed dinâmico com abas **Para você**, **Recentes**, **Mais citados** e **Salvos**.
@@ -163,12 +163,21 @@ Não há cadastro, chave de API nem aprovação: basta consumir o endpoint. Como
 
 Detalhes da integração:
 
+- As fontes são **mescladas**: cada busca consulta OpenAlex e arXiv em paralelo e intercala os resultados por data (mais recentes primeiro), removendo duplicatas por DOI ou título, priorizando o registro do OpenAlex (que tem contagem de citações).
 - Categorias do OpenAlex são traduzidas para categorias arXiv (por exemplo, Visão Computacional → `cs.CV`, Inteligência Artificial → `cs.AI`/`cs.LG`); sem categoria, usa `cat:cs.*`.
-- Paginação por `start`/`max_results` (offset), em vez do `cursor` do OpenAlex.
-- Ordenação por `submittedDate` (ou `relevance` quando há busca); a aba **Mais citados** é desativada porque o arXiv não informa contagem de citações.
+- Paginação do arXiv por `start`/`max_results` (offset), em vez do `cursor` do OpenAlex.
 - Os campos Atom são convertidos para o mesmo formato de `work` usado pelos cards, incluindo resumo, autores, DOI, categoria principal e link do PDF.
 - O proxy cacheia a resposta por 24 horas e limita `max_results` a 2000, conforme recomendado pelo arXiv.
-- Parâmetro de URL `source=arxiv` abre a página já com essa fonte selecionada.
+- A aba **Mais citados** está desabilitada: as fontes mescladas não têm contagem de citações unificada.
+
+### Autores clicáveis
+
+Os nomes dos autores nos cards são clicáveis. Ao clicar em um nome, a busca passa a filtrar pelas artigos daquele autor, nas duas fontes:
+
+- OpenAlex: filtra por `authorships.author.id` (quando o autor tem ID) ou por `raw_author_name.search` (por nome).
+- arXiv: filtra por `au:"<nome>"`.
+
+O filtro ativo aparece em uma barra removível. O parâmetro de URL `author_id` (e/ou `author_name`) restaura o filtro ao recarregar a página.
 
 Atribuição exigida pelos termos de uso: **“Thank you to arXiv for use of its open access interoperability.”**
 
