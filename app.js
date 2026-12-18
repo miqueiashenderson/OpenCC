@@ -2794,6 +2794,20 @@ function buildWorksHtmlWithStateSplit(works, startIndex) {
   return html;
 }
 
+function filterPublishedWorks(works) {
+  let published = [];
+  let index = 0;
+
+  while (index < works.length) {
+    if (getWorkPublicationState(works[index]) === "publicado") {
+      published.push(works[index]);
+    }
+    index = index + 1;
+  }
+
+  return published;
+}
+
 function renderResults(works) {
   const elements = getElements();
 
@@ -4259,7 +4273,12 @@ async function requestFeedPage(cursorValue, pageValue, append) {
       elements.resultsSection.setAttribute("aria-busy", "false");
 
       if (response.ok === true) {
-        const works = takeMergedWorks(PER_PAGE);
+        let works = takeMergedWorks(PER_PAGE);
+
+        if (formState.tab === "recent") {
+          works = filterPublishedWorks(works);
+        }
+
         const meta = { count: getMergedTotal() };
         let hasMore = false;
 
@@ -4668,6 +4687,7 @@ if (typeof module !== "undefined" && module.exports) {
     sortMergedWorks,
     mergeWorks,
     splitWorksByPublicationState,
+    filterPublishedWorks,
     buildWorksHtmlWithStateSplit,
     getMergedTotal,
     getWorkLink,

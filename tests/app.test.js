@@ -656,3 +656,16 @@ test("buildWorksHtmlWithStateSplit coloca embargo e sem data em seções separad
   assert.ok(html.indexOf("Com data") < html.indexOf("Em embargo"));
   assert.ok(html.indexOf("Em embargo") < html.indexOf("Sem data de publicação"));
 });
+
+test("filterPublishedWorks mantém apenas artigos com data de publicação até hoje", function () {
+  const year = new Date().getFullYear();
+  const works = [
+    { display_name: "Publicado", publication_date: year + "-01-01" },
+    { display_name: "Em embargo", publication_date: String(year + 1) + "-01-01" },
+    { display_name: "Sem data", publication_year: null }
+  ];
+  const published = core.filterPublishedWorks(works);
+
+  assert.equal(published.length, 1);
+  assert.equal(published[0].display_name, "Publicado");
+});
