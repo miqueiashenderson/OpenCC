@@ -45,7 +45,7 @@ const ARXIV_CATEGORY_SUBFIELDS = {
   "cs.SE": "1712"
 };
 
-const FEED_TABS = ["for-you", "recent", "cited", "saved"];
+const FEED_TABS = ["for-you", "recent", "saved"];
 
 const STORAGE_KEYS = {
   saved: "opencsarticles.saved.works.v1",
@@ -142,7 +142,6 @@ function getElements() {
       searchBtn: document.getElementById("search-btn"),
       clearBtn: document.getElementById("clear-btn"),
       feedTabs: document.querySelectorAll(".feed-tab"),
-      citedTab: document.querySelector('[data-feed-tab="cited"]'),
       authorFilterBar: document.getElementById("author-filter-bar"),
       authorFilterName: document.getElementById("author-filter-name"),
       clearAuthorFilterBtn: document.getElementById("clear-author-filter-btn"),
@@ -1728,7 +1727,7 @@ function applyPreferencesFromRow(row) {
       elements.fromYearInput.value = "";
     }
 
-    if (row.default_tab === "recent" || row.default_tab === "cited" || row.default_tab === "for-you") {
+    if (row.default_tab === "recent" || row.default_tab === "for-you") {
       appState.activeTab = row.default_tab;
     }
   }
@@ -2911,8 +2910,6 @@ function updateTitle() {
     title = SUBFIELD_NAMES[subfield];
   } else if (appState.activeTab === "recent") {
     title = "Publicações recentes";
-  } else if (appState.activeTab === "cited") {
-    title = "Mais citados";
   } else {
     title = "Para você";
   }
@@ -3613,16 +3610,11 @@ function restoreStateFromUrl() {
     if (tab !== null && FEED_TABS.includes(tab) === true) {
       appState.activeTab = tab;
     } else if (sort !== null) {
-      if (sort === "cited_by_count:desc") {
-        appState.activeTab = "cited";
-      } else if (sort === "publication_date:desc" || sort === "publication_year:desc") {
+      if (sort === "publication_date:desc" || sort === "publication_year:desc") {
         appState.activeTab = "recent";
       } else if (sort === "relevance_score:desc") {
         appState.activeTab = "for-you";
       }
-    }
-    if (appState.activeTab === "cited") {
-      appState.activeTab = "recent";
     }
     if (fromYear !== null && parseFromYear(fromYear) !== "") {
       elements.fromYearInput.value = fromYear;
@@ -4069,22 +4061,8 @@ function clearAuthorFilter() {
   triggerSearchNow();
 }
 
-function disableCitedTab() {
-  const elements = getElements();
-
-  if (elements.citedTab !== null && elements.citedTab !== undefined) {
-    elements.citedTab.disabled = true;
-    elements.citedTab.setAttribute("aria-disabled", "true");
-    elements.citedTab.title = "Indisponível: as fontes mescladas não têm contagem de citações unificada.";
-  }
-
-  if (appState.activeTab === "cited") {
-    appState.activeTab = "recent";
-  }
-}
-
 function setActiveTab(tab) {
-  if (tab !== "cited" && FEED_TABS.includes(tab) === true && tab !== appState.activeTab) {
+  if (FEED_TABS.includes(tab) === true && tab !== appState.activeTab) {
     appState.activeTab = tab;
     updateActiveTabUI();
     if (tab !== "saved") {
@@ -4581,7 +4559,6 @@ function init() {
   loadLocalState();
   restoreStateFromUrl();
   applyTheme(resolveInitialTheme());
-  disableCitedTab();
   updateActiveTabUI();
   updateAuthorFilterUI();
   renderPreferenceChips();

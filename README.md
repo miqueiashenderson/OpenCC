@@ -7,7 +7,7 @@ OpenCSArticles é um site minimalista ([opencsarticles.vercel.app](https://openc
 - Busca artigos por palavra-chave (com debounce e cancelamento de requisições antigas), mesclando os artigos do OpenAlex e do arXiv.
 - Consulta o arXiv por proxy próprio (`api/arxiv.js`), já que `export.arxiv.org` não envia cabeçalhos CORS para o navegador.
 - Filtra por subtemas de Ciência da Computação (IA, redes, visão computacional, engenharia de software, etc.).
-- Organiza o conteúdo em um feed dinâmico com abas **Para você**, **Recentes**, **Mais citados** e **Salvos**.
+- Organiza o conteúdo em um feed dinâmico com abas **Para você** e **Recentes**; artigos sem data de publicação são exibidos em seção separada.
 - Carrega mais artigos por paginação + scroll infinito, com botão acessível “Carregar mais artigos” como alternativa.
 - Permite escolher **temas preferidos**, que filtram e ranqueiam localmente o feed “Para você”; os temas são alterados pelo botão “Temas” no topo (ou pela própria conta, quando logado).
 - Salva artigos e marca artigos como lidos, com ações de compartilhar, exportar e importar a biblioteca em JSON.
@@ -90,7 +90,7 @@ O projeto usa o Supabase para autenticação e banco Postgres, sem backend próp
 
 ### Feed dinâmico
 
-- **Abas de feed**: `Para você` (personalizado), `Recentes` (data de publicação), `Mais citados` (citações) e `Salvos` (biblioteca local).
+- **Abas de feed**: `Para você` (personalizado) e `Recentes` (data de publicação); `Salvos` (biblioteca local).
 - **Paginação + scroll infinito**: sem chave de API, o feed usa paginação básica do OpenAlex (`page`) até o limite de 10.000 resultados, funcionando por padrão sem configuração. Com uma chave gratuita em `openalex-config.js`, passa a usar `cursor` (permitindo passar de 10.000 resultados) e aproveita o orçamento diário maior da chave. O `IntersectionObserver` dispara novas páginas automaticamente e o botão “Carregar mais artigos” funciona como fallback acessível.
 - **Ranking local do “Para você”**: combina afinidade com temas preferidos, recência, citações (escala logarítmica), acesso aberto e desempate por citações.
 - **Temas preferidos**: chips de subtemas de Ciência da Computação persistidos em `localStorage` e sincronizados na conta; quando há preferências e nenhuma categoria manual selecionada, a consulta usa os subcampos escolhidos com OR.
@@ -168,7 +168,6 @@ Detalhes da integração:
 - Paginação do arXiv por `start`/`max_results` (offset), em vez do `cursor` do OpenAlex.
 - Os campos Atom são convertidos para o mesmo formato de `work` usado pelos cards, incluindo resumo, autores, DOI, categoria principal e link do PDF.
 - O proxy cacheia a resposta por 24 horas e limita `max_results` a 2000, conforme recomendado pelo arXiv.
-- A aba **Mais citados** está desabilitada: as fontes mescladas não têm contagem de citações unificada.
 - Artigos sem data de publicação definida (pré-publicação no arXiv, `publication_date` vazio/nulo no OpenAlex) são exibidos em uma seção separada **"Sem data de publicação"**, após as publicações.
 
 ### Autores clicáveis

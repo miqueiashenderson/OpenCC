@@ -190,7 +190,7 @@ test("getSortForTab escolhe ordenação coerente para cada aba", function () {
   assert.equal(core.getSortForTab("for-you", ""), "publication_date:desc");
   assert.equal(core.getSortForTab("for-you", "redes"), "relevance_score:desc");
   assert.equal(core.getSortForTab("recent", "redes"), "publication_date:desc");
-  assert.equal(core.getSortForTab("cited", "redes"), "cited_by_count:desc");
+  assert.equal(core.getSortForTab("saved", "redes"), "cited_by_count:desc");
 });
 
 test("buildApiUrl aceita cursor e subcampos preferidos", function () {
@@ -408,7 +408,7 @@ function fakeArxivDocument(entries, total) {
 test("getArxivSort usa relevância apenas com busca na aba Para você", function () {
   assert.deepEqual(core.getArxivSort("for-you", "transformers"), { sortBy: "relevance", sortOrder: "descending" });
   assert.deepEqual(core.getArxivSort("for-you", ""), { sortBy: "submittedDate", sortOrder: "descending" });
-  assert.deepEqual(core.getArxivSort("cited", "transformers"), { sortBy: "submittedDate", sortOrder: "descending" });
+  assert.deepEqual(core.getArxivSort("recent", "transformers"), { sortBy: "submittedDate", sortOrder: "descending" });
 });
 
 test("buildArxivUrl monta consulta, paginação por offset e ordenação no proxy", function () {
