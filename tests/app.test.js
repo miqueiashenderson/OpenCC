@@ -141,6 +141,51 @@ test("renderTags escapa o conteúdo dos rótulos", function () {
   assert.equal(html, '<span class="tag">&lt;b&gt;Teste&lt;/b&gt;</span>');
 });
 
+test("getTitleInitials ignora palavras vazias e gera monograma do título", function () {
+  assert.equal(core.getTitleInitials("A Survey on Deep Learning"), "SD");
+  assert.equal(core.getTitleInitials("Deep"), "DE");
+  assert.equal(core.getTitleInitials("O uso de redes neurais"), "UR");
+  assert.equal(core.getTitleInitials(""), "CC");
+});
+
+test("getSubfieldAbbreviation resume o subcampo principal em até três letras", function () {
+  const work = {
+    primary_topic: {
+      subfield: { display_name: "Visão Computacional e Reconhecimento de Padrões" }
+    }
+  };
+  assert.equal(core.getSubfieldAbbreviation(work), "VCR");
+  assert.equal(core.getSubfieldAbbreviation({}), "CC");
+  assert.equal(core.getSubfieldAbbreviation({
+    primary_topic: { subfield: { display_name: "Engenharia de Software" } }
+  }), "ES");
+});
+
+test("getCoverTone é determinístico e fica dentro da paleta", function () {
+  const first = core.getCoverTone({ id: "https://openalex.org/W123", display_name: "Teste" });
+  const second = core.getCoverTone({ id: "https://openalex.org/W123", display_name: "Outro" });
+  assert.equal(first, second);
+  assert.equal(Number.isInteger(first), true);
+  assert.equal(first >= 0 && first < 6, true);
+});
+
+test("buildWorkCoverHtml monta capa decorativa com índice, código, monograma e ano", function () {
+  const html = core.buildWorkCoverHtml({
+    id: "https://openalex.org/W42",
+    display_name: "A Survey on Deep Learning",
+    publication_year: 2024,
+    primary_topic: {
+      subfield: { display_name: "Inteligência Artificial" }
+    }
+  }, 3);
+  assert.match(html, /aria-hidden="true"/);
+  assert.match(html, /cover-index">03</);
+  assert.match(html, /cover-code">IA</);
+  assert.match(html, /cover-monogram">SD</);
+  assert.match(html, /cover-year">2024</);
+  assert.match(html, /cover-tone-\d/);
+});
+
 test("getSortForTab escolhe ordenação coerente para cada aba", function () {
   assert.equal(core.getSortForTab("for-you", ""), "publication_date:desc");
   assert.equal(core.getSortForTab("for-you", "redes"), "relevance_score:desc");

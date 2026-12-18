@@ -36,6 +36,15 @@ const SUBFIELD_NAMES = {
   "1712": "Engenharia de Software"
 };
 
+const COVER_TONE_COUNT = 6;
+
+const COVER_STOPWORDS = [
+  "a", "à", "às", "an", "and", "ao", "aos", "are", "as", "at", "be", "by",
+  "com", "da", "das", "de", "do", "dos", "e", "em", "entre", "for", "from",
+  "in", "is", "na", "nas", "no", "nos", "o", "of", "on", "or", "os", "ou",
+  "para", "por", "sobre", "the", "to", "um", "uma", "using", "via", "with"
+];
+
 const appState = {
   activeTab: "for-you",
   lastRequestId: 0,
@@ -1810,6 +1819,146 @@ async function syncSavedWorksBulk(workIds) {
   }
 }
 
+function cleanCoverWord(value) {
+  let result = normalizeText(value);
+  result = result.replace(/^[^\p{L}]+/u, "");
+  result = result.replace(/[^\p{L}]+$/u, "");
+  return result;
+}
+
+function isCoverStopword(word) {
+  let result = false;
+  const normalizedWord = normalizeText(word).toLocaleLowerCase("pt-BR");
+
+  if (COVER_STOPWORDS.indexOf(normalizedWord) !== -1) {
+    result = true;
+  }
+
+  return result;
+}
+
+function getTitleInitials(title) {
+  const text = normalizeText(title);
+  const rawWords = text.split(/[\s\-–—:;,.!?()\[\]{}"“”'‘’/\\|]+/);
+  const initials = [];
+  let fallbackWord = "";
+  let index = 0;
+
+  while (index < rawWords.length && initials.length < 2) {
+    const word = cleanCoverWord(rawWords[index]);
+    if (word !== "" && isCoverStopword(word) === false) {
+      const letters = Array.from(word);
+      if (initials.length === 0) {
+        fallbackWord = word;
+      }
+      initials.push(letters[0].toUpperCase());
+    }
+    index = index + 1;
+  }
+
+  let result = "CC";
+  if (initials.length === 1) {
+    const fallbackLetters = Array.from(fallbackWord);
+    if (fallbackLetters.length > 1) {
+      result = initials[0] + fallbackLetters[1].toUpperCase();
+    } else {
+      result = initials[0];
+    }
+  } else if (initials.length >= 2) {
+    result = initials.join("");
+  }
+
+  return result;
+}
+
+function getSubfieldAbbreviation(work) {
+  let result = "CC";
+  let subfieldName = "";
+
+  if (work !== null && work !== undefined && work.primary_topic !== null && work.primary_topic !== undefined && work.primary_topic.subfield !== null && work.primary_topic.subfield !== undefined) {
+    subfieldName = normalizeText(work.primary_topic.subfield.display_name);
+  }
+
+  if (subfieldName !== "") {
+    const rawWords = subfieldName.split(/[\s\-–—:;,.!?()\[\]{}"“”'‘’/\\|]+/);
+    const letters = [];
+    let index = 0;
+
+    while (index < rawWords.length && letters.length < 3) {
+      const word = cleanCoverWord(rawWords[index]);
+      if (word !== "" && isCoverStopword(word) === false) {
+        const wordLetters = Array.from(word);
+        letters.push(wordLetters[0].toUpperCase());
+      }
+      index = index + 1;
+    }
+
+    if (letters.length > 0) {
+      result = letters.join("");
+    }
+  }
+
+  return result;
+}
+
+function hashText(value) {
+  const text = normalizeText(value);
+  let hash = 0;
+  let index = 0;
+
+  while (index < text.length) {
+    hash = ((hash << 5) - hash + text.charCodeAt(index)) | 0;
+    index = index + 1;
+  }
+
+  return hash >>> 0;
+}
+
+function getCoverTone(work) {
+  let seed = "";
+
+  if (work !== null && work !== undefined) {
+    seed = normalizeText(work.id);
+    if (seed === "") {
+      seed = normalizeText(work.display_name);
+    }
+  }
+
+  const tone = hashText(seed) % COVER_TONE_COUNT;
+  return tone;
+}
+
+function buildWorkCoverHtml(work, position) {
+  let title = "";
+  let yearValue = null;
+  let positionNumber = 1;
+
+  if (work !== null && work !== undefined) {
+    title = normalizeText(work.display_name);
+    yearValue = work.publication_year;
+  }
+  if (typeof position === "number" && position > 0) {
+    positionNumber = position;
+  }
+
+  let yearText = "s/d";
+  if (yearValue !== null && yearValue !== undefined && String(yearValue) !== "") {
+    yearText = String(yearValue);
+  }
+
+  const html =
+    '<div class="result-cover cover-tone-' + String(getCoverTone(work)) + '" aria-hidden="true">' +
+      '<div class="cover-top">' +
+        '<span class="cover-index">' + String(positionNumber).padStart(2, "0") + "</span>" +
+        '<span class="cover-code">' + escapeHtml(getSubfieldAbbreviation(work)) + "</span>" +
+      "</div>" +
+      '<span class="cover-monogram">' + escapeHtml(getTitleInitials(title)) + "</span>" +
+      '<span class="cover-year">' + escapeHtml(yearText) + "</span>" +
+    "</div>";
+
+  return html;
+}
+
 function renderTags(tags) {
   let html = "";
   let index = 0;
@@ -1924,7 +2073,7 @@ function buildWorkCardHtml(work, position) {
   html =
     '<article class="' + cardClass + '" data-work-id="' + escapeHtml(workId) + '">' +
       '<div class="result-top">' +
-        '<div class="result-index">' + String(position).padStart(2, "0") + "</div>" +
+        buildWorkCoverHtml(work, position) +
         '<div class="result-main">' +
           '<div class="result-title-wrap">' +
             '<h3 class="result-title">' +
@@ -3365,7 +3514,11 @@ if (typeof module !== "undefined" && module.exports) {
     sortWorksForYou,
     buildPreferencesRow,
     translateAuthError,
-    renderTags
+    renderTags,
+    getTitleInitials,
+    getSubfieldAbbreviation,
+    getCoverTone,
+    buildWorkCoverHtml
   };
 }
 

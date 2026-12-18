@@ -89,6 +89,7 @@ O projeto usa o Supabase para autenticação e banco Postgres, sem backend próp
 - **Temas preferidos**: chips de subtemas de Ciência da Computação persistidos em `localStorage` e sincronizados na conta; quando há preferências e nenhuma categoria manual selecionada, a consulta usa os subcampos escolhidos com OR.
 - **Salvar e lido**: botões nos cards com atualização otimista, estado visual e persistência local + Supabase; abrir links ou expandir a prévia marca o artigo como lido.
 - **Compartilhar**: usa a Web Share API quando disponível e cai para cópia do link na área de transferência.
+- **Capa gerada localmente**: cada artigo ganha uma capa editorial determinística com paleta, monograma do título, ano e sigla do subcampo, sem imagens externas e adaptada aos temas claro e noturno.
 - **Exportar/importar biblioteca**: os artigos salvos podem ser baixados e reimportados como JSON.
 - **Retry preservando o feed**: erro ao carregar “mais” itens mantém os cards já exibidos e oferece nova tentativa sem perder a posição.
 
