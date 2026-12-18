@@ -7,7 +7,7 @@
   <title>OpenCC — Pesquisa em Ciência da Computação</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -34,9 +34,10 @@
         <div class="account-bar" id="account-bar" hidden>
           <div class="account-guest" id="account-guest">
             <button type="button" class="btn-tool" id="login-btn">Entrar</button>
-            <button type="button" class="btn-tool" id="signup-btn">Criar conta</button>
+            <button type="button" class="btn-tool btn-tool-accent" id="signup-btn">Criar conta</button>
           </div>
           <div class="account-user" id="account-user" hidden>
+            <span class="account-avatar" aria-hidden="true"></span>
             <span class="account-email" id="account-email"></span>
             <button type="button" class="btn-tool" id="logout-btn">Sair</button>
           </div>
@@ -47,21 +48,29 @@
     <main>
       <section class="search-panel" aria-label="Busca">
         <form id="search-form" class="search-form" role="search">
-          <label class="field field-search" for="query-input">
-            <span class="field-label">Tema ou palavra-chave</span>
-            <div class="input-wrap">
-              <svg class="input-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.5"/>
-                <path d="M20 20L16.5 16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <div class="search-main">
+            <label class="field field-search" for="query-input">
+              <span class="field-label">Tema ou palavra-chave</span>
+              <div class="input-wrap">
+                <svg class="input-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.5"/>
+                  <path d="M20 20L16.5 16.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                </svg>
+                <input id="query-input" class="input" type="search" name="q"
+                  placeholder="ex.: digital forensics, memory forensics, operating systems..."
+                  autocomplete="off" spellcheck="false">
+              </div>
+            </label>
+            <button type="submit" class="btn-primary btn-search" id="search-btn">
+              <span>Pesquisar</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M5 12H19M19 12L13 6M19 12L13 18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
               </svg>
-              <input id="query-input" class="input" type="search" name="q"
-                placeholder="ex.: digital forensics, memory forensics, operating systems, computer networks..."
-                autocomplete="off" spellcheck="false">
-            </div>
-          </label>
+            </button>
+          </div>
 
-          <div class="filters-row">
-            <label class="field" for="subfield-select">
+          <div class="filters-grid">
+            <label class="field filter-category" for="subfield-select">
               <span class="field-label">Categoria (opcional)</span>
               <select id="subfield-select" class="input input-select">
                 <option value="">Toda a Ciência da Computação</option>
@@ -78,17 +87,15 @@
                 <option value="1712">Engenharia de Software</option>
               </select>
             </label>
-          </div>
 
-          <div class="filters-row filters-row-secondary">
-            <label class="field" for="from-year-input">
+            <label class="field filter-year" for="from-year-input">
               <span class="field-label">A partir de</span>
               <input id="from-year-input" class="input" type="number" min="1900" max="2026"
                 placeholder="ex.: 2020" inputmode="numeric" aria-describedby="from-year-error">
               <span class="field-error" id="from-year-error" role="alert"></span>
             </label>
 
-            <label class="field field-toggle" for="oa-only">
+            <label class="field field-toggle filter-access" for="oa-only">
               <span class="field-label">Acesso</span>
               <span class="toggle-wrap">
                 <input id="oa-only" type="checkbox" class="toggle-input">
@@ -97,34 +104,33 @@
               </span>
             </label>
 
-            <div class="field field-actions-inline">
+            <div class="field filter-actions">
               <span class="field-label" aria-hidden="true">Ação</span>
               <div class="actions-inline">
-                <button type="submit" class="btn-primary" id="search-btn">
-                  <span>Pesquisar</span>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path d="M5 12H19M19 12L13 6M19 12L13 18" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-                  </svg>
-                </button>
                 <button type="button" class="btn-ghost" id="clear-btn">Limpar filtros</button>
               </div>
             </div>
           </div>
 
           <p class="search-hint" id="search-hint">
-            Dica: busque por um tema específico ou deixe em branco para explorar. A categoria é opcional e ajuda a delimitar a área dentro de CC
-            (ex.: <button type="button" class="hint-chip" data-query="digital forensics">digital forensics</button>,
-            <button type="button" class="hint-chip" data-query="memory forensics">memory forensics</button>,
-            <button type="button" class="hint-chip" data-query="network forensics">network forensics</button>).
+            <span>Busque um tema específico ou deixe em branco para explorar. Experimente:</span>
+            <span class="hint-chips">
+              <button type="button" class="hint-chip" data-query="digital forensics">digital forensics</button>
+              <button type="button" class="hint-chip" data-query="memory forensics">memory forensics</button>
+              <button type="button" class="hint-chip" data-query="network forensics">network forensics</button>
+            </span>
           </p>
         </form>
       </section>
 
       <section class="preferences-panel" id="preferences-panel" aria-label="Preferências do feed">
         <div class="preferences-head">
-          <div>
-            <p class="section-kicker">Para você</p>
-            <p class="preferences-text" id="preferences-status">Escolha temas para personalizar o feed.</p>
+          <div class="preferences-copy">
+            <span class="preferences-mark" aria-hidden="true">✦</span>
+            <div>
+              <p class="section-kicker">Para você</p>
+              <p class="preferences-text" id="preferences-status">Escolha temas para personalizar o feed.</p>
+            </div>
           </div>
           <button type="button" class="btn-ghost" id="preferences-toggle" aria-expanded="false" aria-controls="preferences-body">Escolher temas</button>
         </div>
@@ -184,29 +190,43 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <dialog class="auth-dialog" id="auth-dialog" aria-labelledby="auth-title">
+  <dialog class="auth-dialog" id="auth-dialog" aria-labelledby="auth-title" aria-describedby="auth-description">
+    <span class="auth-bubble-trail" aria-hidden="true">
+      <span class="bubble-dot bubble-dot-sm"></span>
+      <span class="bubble-dot bubble-dot-md"></span>
+      <span class="bubble-dot bubble-dot-lg"></span>
+    </span>
     <form class="auth-form" id="auth-form" novalidate>
       <div class="auth-head">
         <div>
-          <p class="section-kicker">OpenCC</p>
+          <p class="section-kicker">OpenCC · Conta</p>
           <h2 class="auth-title" id="auth-title">Entrar</h2>
         </div>
         <button type="button" class="auth-close" id="auth-cancel" aria-label="Fechar diálogo">×</button>
       </div>
       <p class="auth-description" id="auth-description">Acesse sua conta para sincronizar preferências, artigos salvos e lidos.</p>
-      <label class="field" for="auth-email">
-        <span class="field-label">E-mail</span>
-        <input id="auth-email" class="input" type="email" name="email" autocomplete="email" required>
-      </label>
-      <label class="field" for="auth-password">
-        <span class="field-label">Senha</span>
-        <input id="auth-password" class="input" type="password" name="password" autocomplete="current-password" minlength="6" required>
-      </label>
+      <div class="auth-credentials" id="auth-credentials">
+        <label class="field" for="auth-email">
+          <span class="field-label">E-mail</span>
+          <input id="auth-email" class="input" type="email" name="email" autocomplete="email" required>
+        </label>
+        <label class="field" for="auth-password">
+          <span class="field-label">Senha</span>
+          <input id="auth-password" class="input" type="password" name="password" autocomplete="current-password" minlength="6" required>
+        </label>
+      </div>
+      <div class="auth-onboarding" id="auth-onboarding" hidden>
+        <p class="auth-topics-hint">Você pode mudar isso depois em “Escolher temas”.</p>
+        <div class="auth-topic-chips" id="auth-topic-chips" role="group" aria-label="Temas de interesse"></div>
+      </div>
       <p class="auth-message" id="auth-message" role="status" aria-live="polite"></p>
-      <div class="auth-actions">
+      <div class="auth-actions" id="auth-actions">
         <button type="submit" class="btn-primary" id="auth-submit">Entrar</button>
       </div>
-      <p class="auth-switch">
+      <div class="auth-onboarding-actions" id="auth-onboarding-actions" hidden>
+        <button type="button" class="btn-primary" id="auth-onboarding-done">Começar a explorar</button>
+      </div>
+      <p class="auth-switch" id="auth-switch">
         <span id="auth-switch-text">Ainda não tem conta?</span>
         <button type="button" class="hint-chip" id="auth-switch-mode">Criar conta</button>
       </p>

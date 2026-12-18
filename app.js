@@ -50,6 +50,10 @@ const appState = {
   userId: "",
   userEmail: "",
   authMode: "login",
+  authStep: "form",
+  authAnchor: null,
+  authSelectedSubfields: [],
+  authPendingConfirmation: false,
   authListenerAttached: false,
   supabaseClient: null
 };
@@ -103,8 +107,15 @@ function getElements() {
       authMessage: document.getElementById("auth-message"),
       authSubmit: document.getElementById("auth-submit"),
       authCancel: document.getElementById("auth-cancel"),
+      authCredentials: document.getElementById("auth-credentials"),
+      authOnboarding: document.getElementById("auth-onboarding"),
+      authActions: document.getElementById("auth-actions"),
+      authOnboardingActions: document.getElementById("auth-onboarding-actions"),
+      authOnboardingDone: document.getElementById("auth-onboarding-done"),
+      authSwitch: document.getElementById("auth-switch"),
       authSwitchMode: document.getElementById("auth-switch-mode"),
       authSwitchText: document.getElementById("auth-switch-text"),
+      authTopicChips: document.getElementById("auth-topic-chips"),
       hintChips: document.querySelectorAll(".hint-chip")
     };
   }
@@ -844,12 +855,46 @@ function setAuthMessage(message, isError) {
   elements.authMessage.className = className;
 }
 
-function openAuthDialog(mode) {
+function showAuthFormStep() {
+  const elements = getElements();
+  appState.authStep = "form";
+  elements.authCredentials.hidden = false;
+  elements.authOnboarding.hidden = true;
+  elements.authActions.hidden = false;
+  elements.authOnboardingActions.hidden = true;
+  elements.authSwitch.hidden = false;
+}
+
+function enterAuthOnboarding() {
+  const elements = getElements();
+  appState.authStep = "onboarding";
+  appState.authSelectedSubfields = appState.preferredSubfields.slice();
+  elements.authTitle.textContent = "Escolha seus temas";
+  elements.authDescription.textContent = "Conta criada! Selecione os assuntos que você quer ver primeiro no feed “Para você”.";
+  elements.authCredentials.hidden = true;
+  elements.authOnboarding.hidden = false;
+  elements.authActions.hidden = true;
+  elements.authOnboardingActions.hidden = false;
+  elements.authSwitch.hidden = true;
+  setAuthMessage("", false);
+  renderAuthTopicChips();
+  positionAuthDialog();
+  const firstChip = elements.authTopicChips.querySelector("[data-auth-subfield]");
+  if (firstChip !== null) {
+    firstChip.focus();
+  }
+}
+
+function openAuthDialog(mode, anchor) {
   const elements = getElements();
   appState.authMode = mode;
+  if (anchor !== null && anchor !== undefined) {
+    appState.authAnchor = anchor;
+  }
   setAuthMessage("", false);
   elements.authEmail.value = "";
   elements.authPassword.value = "";
+  showAuthFormStep();
 
   if (mode === "signup") {
     elements.authTitle.textContent = "Criar conta";
@@ -874,16 +919,186 @@ function openAuthDialog(mode) {
   } else {
     elements.authDialog.setAttribute("open", "");
   }
+  positionAuthDialog();
   elements.authEmail.focus();
 }
 
 function closeAuthDialog() {
   const elements = getElements();
+  const wasPending = appState.authPendingConfirmation === true;
 
   if (elements.authDialog.open === true) {
     elements.authDialog.close();
   } else {
     elements.authDialog.removeAttribute("open");
+  }
+  appState.authAnchor = null;
+  appState.authPendingConfirmation = false;
+  showAuthFormStep();
+  if (wasPending === true) {
+    showToast("Cadastro criado. Verifique seu e-mail para confirmar a conta.");
+  }
+}
+
+function renderAuthTopicChips() {
+  const elements = getElements();
+  const ids = Object.keys(SUBFIELD_NAMES);
+  let html = "";
+  let index = 0;
+
+  while (index < ids.length) {
+    const subfieldId = ids[index];
+    let chipClass = "pref-chip auth-topic-chip";
+    let pressed = "false";
+    if (appState.authSelectedSubfields.includes(subfieldId) === true) {
+      chipClass = "pref-chip auth-topic-chip is-selected";
+      pressed = "true";
+    }
+    html = html +
+      '<button type="button" class="' + chipClass + '" data-auth-subfield="' + escapeHtml(subfieldId) + '" aria-pressed="' + pressed + '">' +
+        escapeHtml(SUBFIELD_NAMES[subfieldId]) +
+      "</button>";
+    index = index + 1;
+  }
+
+  elements.authTopicChips.innerHTML = html;
+}
+
+function toggleAuthTopic(subfieldId) {
+  if (subfieldId !== "" && SUBFIELD_NAMES[subfieldId] !== undefined) {
+    const index = appState.authSelectedSubfields.indexOf(subfieldId);
+    if (index >= 0) {
+      appState.authSelectedSubfields.splice(index, 1);
+    } else {
+      appState.authSelectedSubfields.push(subfieldId);
+    }
+
+    const elements = getElements();
+    const chips = elements.authTopicChips.querySelectorAll("[data-auth-subfield]");
+    let chipIndex = 0;
+    while (chipIndex < chips.length) {
+      const chip = chips[chipIndex];
+      if (chip.getAttribute("data-auth-subfield") === subfieldId) {
+        let chipClass = "pref-chip auth-topic-chip";
+        let pressed = "false";
+        if (appState.authSelectedSubfields.includes(subfieldId) === true) {
+          chipClass = "pref-chip auth-topic-chip is-selected";
+          pressed = "true";
+        }
+        chip.className = chipClass;
+        chip.setAttribute("aria-pressed", pressed);
+      }
+      chipIndex = chipIndex + 1;
+    }
+  }
+}
+
+function handleAuthTopicClick(event) {
+  const target = event.target;
+
+  if (target !== null && target !== undefined && typeof target.closest === "function") {
+    const chip = target.closest("[data-auth-subfield]");
+    if (chip !== null) {
+      toggleAuthTopic(chip.getAttribute("data-auth-subfield"));
+    }
+  }
+}
+
+function applyAuthTopics() {
+  appState.preferredSubfields = appState.authSelectedSubfields.slice();
+  persistPreferences();
+  renderPreferenceChips();
+  if (appState.activeTab === "for-you") {
+    triggerSearchNow();
+  }
+}
+
+function handleAuthOnboardingDone() {
+  const hasSession = appState.userId !== "";
+  applyAuthTopics();
+  savePreferencesToServer();
+  closeAuthDialog();
+  if (hasSession === true) {
+    showToast("Conta criada e temas salvos.");
+  }
+}
+
+function clampNumber(value, minValue, maxValue) {
+  let result = value;
+
+  if (result < minValue) {
+    result = minValue;
+  }
+  if (result > maxValue) {
+    result = maxValue;
+  }
+
+  return result;
+}
+
+function positionAuthDialog() {
+  const elements = getElements();
+  const dialog = elements.authDialog;
+  const isOpen = dialog.open === true || dialog.hasAttribute("open") === true;
+
+  if (isOpen === true) {
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const margin = 12;
+    let width = dialog.offsetWidth;
+    let height = dialog.offsetHeight;
+
+    if (width <= 0) {
+      width = Math.min(400, viewportWidth - margin * 2);
+    }
+    if (height <= 0) {
+      height = 380;
+    }
+
+    let left = (viewportWidth - width) / 2;
+    let top = margin;
+    let trailX = width / 2;
+    let placeAbove = false;
+    const anchor = appState.authAnchor;
+
+    if (anchor !== null && anchor !== undefined && typeof anchor.getBoundingClientRect === "function") {
+      const anchorRect = anchor.getBoundingClientRect();
+      const anchorCenter = anchorRect.left + anchorRect.width / 2;
+      left = anchorCenter - width / 2;
+      left = clampNumber(left, margin, Math.max(margin, viewportWidth - width - margin));
+
+      const belowTop = anchorRect.bottom + 34;
+      const aboveTop = anchorRect.top - height - 34;
+      const maxTop = Math.max(margin, viewportHeight - height - margin);
+      if (belowTop <= maxTop) {
+        top = belowTop;
+      } else if (aboveTop >= margin) {
+        top = aboveTop;
+        placeAbove = true;
+      } else {
+        top = maxTop;
+      }
+
+      trailX = clampNumber(anchorCenter - left, 26, width - 26);
+    } else {
+      top = Math.max(margin, (viewportHeight - height) / 2);
+    }
+
+    dialog.style.setProperty("--bubble-left", Math.round(left) + "px");
+    dialog.style.setProperty("--bubble-top", Math.round(top) + "px");
+    dialog.style.setProperty("--trail-x", Math.round(trailX) + "px");
+    if (placeAbove === true) {
+      dialog.classList.add("is-above");
+    } else {
+      dialog.classList.remove("is-above");
+    }
+  }
+}
+
+function handleViewportChange() {
+  const elements = getElements();
+  if (elements.authDialog.open === true) {
+    positionAuthDialog();
   }
 }
 
@@ -1140,20 +1355,33 @@ async function initAuth() {
   }
 }
 
-function handleLoginClick() {
-  openAuthDialog("login");
+function handleLoginClick(event) {
+  let anchor = null;
+  if (event !== null && event !== undefined && event.currentTarget !== null && event.currentTarget !== undefined) {
+    anchor = event.currentTarget;
+  }
+  openAuthDialog("login", anchor);
 }
 
-function handleSignupClick() {
-  openAuthDialog("signup");
+function handleSignupClick(event) {
+  let anchor = null;
+  if (event !== null && event !== undefined && event.currentTarget !== null && event.currentTarget !== undefined) {
+    anchor = event.currentTarget;
+  }
+  openAuthDialog("signup", anchor);
 }
 
 function handleAuthSwitchMode() {
   if (appState.authMode === "signup") {
-    openAuthDialog("login");
+    openAuthDialog("login", appState.authAnchor);
   } else {
-    openAuthDialog("signup");
+    openAuthDialog("signup", appState.authAnchor);
   }
+}
+
+function handleAuthDialogCancel(event) {
+  event.preventDefault();
+  closeAuthDialog();
 }
 
 async function handleAuthSubmit(event) {
@@ -1182,10 +1410,11 @@ async function handleAuthSubmit(event) {
         if (result.error !== null && result.error !== undefined) {
           setAuthMessage(translateAuthError(result.error.message), true);
         } else if (result.data !== null && result.data !== undefined && result.data.session === null) {
-          setAuthMessage("Cadastro criado. Verifique seu e-mail para confirmar a conta.", false);
+          appState.authPendingConfirmation = true;
+          enterAuthOnboarding();
         } else {
-          closeAuthDialog();
-          showToast("Conta criada e sessão iniciada.");
+          appState.authPendingConfirmation = false;
+          enterAuthOnboarding();
         }
       } else {
         const result = await appState.supabaseClient.auth.signInWithPassword({
@@ -1379,6 +1608,7 @@ function buildWorkCardHtml(work, position) {
   const tagsHtml = renderTags(tags);
   const abstractText = buildAbstractText(work.abstract_inverted_index);
   let previewHtml = "";
+  let titleHoverHtml = "";
   const titleAria = escapeHtml(titleText);
   let cardClass = "result-card";
   let saveClass = "card-action";
@@ -1431,6 +1661,11 @@ function buildWorkCardHtml(work, position) {
           '<p class="result-preview-text">' + escapeHtml(abstractText) + "</p>" +
         "</div>" +
       "</div>";
+    titleHoverHtml =
+      '<div class="title-hover-preview" aria-hidden="true">' +
+        '<p class="title-hover-label">Prévia do resumo</p>' +
+        '<p class="title-hover-text">' + escapeHtml(abstractText) + "</p>" +
+      "</div>";
   }
 
   const workUrl = sanitizeUrl(work.id);
@@ -1443,9 +1678,12 @@ function buildWorkCardHtml(work, position) {
       '<div class="result-top">' +
         '<div class="result-index">' + String(position).padStart(2, "0") + "</div>" +
         '<div class="result-main">' +
-          '<h3 class="result-title">' +
-            '<a href="' + escapeHtml(link) + '" target="_blank" rel="noopener noreferrer">' + title + "</a>" +
-          "</h3>" +
+          '<div class="result-title-wrap">' +
+            '<h3 class="result-title">' +
+              '<a href="' + escapeHtml(link) + '" target="_blank" rel="noopener noreferrer">' + title + "</a>" +
+            "</h3>" +
+            titleHoverHtml +
+          "</div>" +
           '<p class="result-meta-line">' +
             '<span class="result-authors">' + authors + "</span>" +
             '<span class="meta-sep" aria-hidden="true">·</span>' +
@@ -2730,8 +2968,13 @@ function init() {
   elements.signupBtn.addEventListener("click", handleSignupClick);
   elements.logoutBtn.addEventListener("click", handleLogout);
   elements.authForm.addEventListener("submit", handleAuthSubmit);
+  elements.authDialog.addEventListener("cancel", handleAuthDialogCancel);
   elements.authCancel.addEventListener("click", closeAuthDialog);
   elements.authSwitchMode.addEventListener("click", handleAuthSwitchMode);
+  elements.authTopicChips.addEventListener("click", handleAuthTopicClick);
+  elements.authOnboardingDone.addEventListener("click", handleAuthOnboardingDone);
+  window.addEventListener("resize", handleViewportChange);
+  window.addEventListener("scroll", handleViewportChange, { passive: true });
 
   bindHintChips();
   bindFeedTabs();

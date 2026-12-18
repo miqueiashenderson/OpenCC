@@ -11,9 +11,10 @@ OpenCC é um site minimalista para explorar artigos científicos de **Ciência d
 - Permite escolher **temas preferidos**, que filtram e ranqueiam localmente o feed “Para você”.
 - Salva artigos e marca artigos como lidos, com ações de compartilhar, exportar e importar a biblioteca em JSON.
 - Permite criar conta (e-mail e senha) para **sincronizar preferências, artigos salvos e lidos** entre dispositivos via Supabase, mantendo `localStorage` como fallback para quem não está logado.
+- Após criar a conta, oferece uma etapa para selecionar **temas de interesse** e montar o feed “Para você” já na primeira visita.
 - Permite filtrar por ano inicial (validado entre 1900 e o ano atual) e por acesso aberto.
 - Exibe metadados úteis: autores, veículo, ano, contagem de citações, tópicos e links (DOI/OpenAlex/acesso aberto).
-- Mostra uma **prévia do artigo** com o resumo científico quando disponível no OpenAlex.
+- Mostra uma **prévia do artigo** com o resumo científico quando disponível no OpenAlex, ao passar o mouse sobre o título ou pelo botão “Ver prévia”.
 - Mantém a busca sincronizada com a URL, permitindo compartilhar e recarregar a mesma consulta.
 - Possui estados de carregamento, erro com botão de nova tentativa e estado vazio com ação para limpar filtros.
 
