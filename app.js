@@ -3583,7 +3583,8 @@ async function fetchMergedFeed(formState, signal) {
 
   if (abortedError !== "") {
     result = { ok: false, error: abortedError, warning: "" };
-  } else if (anySuccess === true) {
+  } else if (anySuccess === true || appState.mergedBuffer.length > 0) {
+    // Buffer com artigos pendentes também é sucesso: nada novo precisa ser buscado.
     result = { ok: true, error: "", warning: errors.join(" ") };
   } else {
     result = {
