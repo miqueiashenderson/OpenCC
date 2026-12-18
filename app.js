@@ -3474,10 +3474,6 @@ function handleResultsListClick(event) {
     const link = target.closest("a");
     const actionButton = target.closest("[data-action]");
 
-    if (link !== null && workId !== "") {
-      markWorkAsRead(workId);
-    }
-
     if (actionButton !== null) {
       const action = actionButton.getAttribute("data-action");
       if (action === "toggle-preview") {
@@ -3496,6 +3492,8 @@ function handleResultsListClick(event) {
       } else if (action === "share-work") {
         shareWork(workId);
       }
+    } else if (link !== null && workId !== "") {
+      markWorkAsRead(workId);
     }
   }
 }
