@@ -17,6 +17,7 @@ OpenCC é um site minimalista para explorar artigos científicos de **Ciência d
 - Mostra uma **prévia do artigo** com o resumo científico quando disponível no OpenAlex, ao passar o mouse sobre o título ou pelo botão “Ver prévia”.
 - Mantém a busca sincronizada com a URL, permitindo compartilhar e recarregar a mesma consulta.
 - Possui estados de carregamento, erro com botão de nova tentativa e estado vazio com ação para limpar filtros.
+- Possui **modo noturno** com botão no cabeçalho, persistência em `localStorage` e detecção inicial do tema do sistema (`prefers-color-scheme`).
 
 ## Como executar
 
@@ -53,7 +54,7 @@ node --test tests
 ```text
 .
 ├── index.html          # Estrutura da página
-├── styles.css          # Estilos (layout minimalista e responsivo)
+├── styles.css          # Estilos (layout responsivo, temas claro e noturno)
 ├── app.js              # Integração com OpenAlex/Supabase, estado e renderização
 ├── supabase-config.js  # URL e chave publishable pública do Supabase
 ├── supabase/

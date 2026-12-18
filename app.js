@@ -13,7 +13,13 @@ const FEED_TABS = ["for-you", "recent", "cited", "saved"];
 const STORAGE_KEYS = {
   saved: "opencc.saved.works.v1",
   read: "opencc.read.ids.v1",
-  preferences: "opencc.preferences.v1"
+  preferences: "opencc.preferences.v1",
+  theme: "opencc.theme.v1"
+};
+
+const THEME_COLORS = {
+  light: "#f4f2ec",
+  dark: "#111714"
 };
 
 const SUBFIELD_NAMES = {
@@ -90,6 +96,8 @@ function getElements() {
       feedSentinel: document.getElementById("feed-sentinel"),
       feedEnd: document.getElementById("feed-end"),
       toast: document.getElementById("toast"),
+      themeColorMeta: document.getElementById("theme-color"),
+      themeToggle: document.getElementById("theme-toggle"),
       accountBar: document.getElementById("account-bar"),
       accountGuest: document.getElementById("account-guest"),
       accountUser: document.getElementById("account-user"),
@@ -677,6 +685,115 @@ function safeStorageSet(key, value) {
     } catch (error) {
       // Armazenamento indisponível ou cheio.
     }
+  }
+}
+
+function normalizeTheme(value) {
+  let theme = "light";
+
+  if (value === "dark") {
+    theme = "dark";
+  }
+
+  return theme;
+}
+
+function getSystemTheme() {
+  let theme = "light";
+
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches === true) {
+    theme = "dark";
+  }
+
+  return theme;
+}
+
+function getStoredTheme() {
+  let theme = "";
+  const storedTheme = safeStorageGet(STORAGE_KEYS.theme);
+
+  if (storedTheme === "dark" || storedTheme === "light") {
+    theme = storedTheme;
+  }
+
+  return theme;
+}
+
+function resolveInitialTheme() {
+  let theme = getStoredTheme();
+
+  if (theme === "") {
+    theme = getSystemTheme();
+  }
+
+  return theme;
+}
+
+function getThemeLabel(theme) {
+  let label = "Ativar modo noturno";
+
+  if (theme === "dark") {
+    label = "Ativar modo claro";
+  }
+
+  return label;
+}
+
+function getThemeColor(theme) {
+  let color = THEME_COLORS.light;
+
+  if (theme === "dark") {
+    color = THEME_COLORS.dark;
+  }
+
+  return color;
+}
+
+function applyTheme(theme) {
+  const normalizedTheme = normalizeTheme(theme);
+  const elements = getElements();
+  let pressed = "false";
+
+  document.documentElement.setAttribute("data-theme", normalizedTheme);
+
+  if (elements.themeToggle !== null) {
+    if (normalizedTheme === "dark") {
+      pressed = "true";
+    }
+    const label = getThemeLabel(normalizedTheme);
+    elements.themeToggle.setAttribute("aria-pressed", pressed);
+    elements.themeToggle.setAttribute("aria-label", label);
+    elements.themeToggle.setAttribute("title", label);
+  }
+
+  if (elements.themeColorMeta !== null) {
+    elements.themeColorMeta.setAttribute("content", getThemeColor(normalizedTheme));
+  }
+}
+
+function handleThemeToggle() {
+  let nextTheme = "dark";
+  let message = "Modo noturno ativado.";
+
+  if (document.documentElement.getAttribute("data-theme") === "dark") {
+    nextTheme = "light";
+    message = "Modo claro ativado.";
+  }
+
+  safeStorageSet(STORAGE_KEYS.theme, nextTheme);
+  applyTheme(nextTheme);
+  showToast(message);
+}
+
+function handleSystemThemeChange(event) {
+  if (getStoredTheme() === "" && event !== null && event !== undefined) {
+    let theme = "light";
+
+    if (event.matches === true) {
+      theme = "dark";
+    }
+
+    applyTheme(theme);
   }
 }
 
@@ -3074,12 +3191,21 @@ function createLoadMoreObserver() {
 
 function init() {
   const elements = getElements();
+  let colorSchemeQuery = null;
 
   loadLocalState();
   restoreStateFromUrl();
+  applyTheme(resolveInitialTheme());
   updateActiveTabUI();
   renderPreferenceChips();
 
+  elements.themeToggle.addEventListener("click", handleThemeToggle);
+  if (typeof window.matchMedia === "function") {
+    colorSchemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
+    if (typeof colorSchemeQuery.addEventListener === "function") {
+      colorSchemeQuery.addEventListener("change", handleSystemThemeChange);
+    }
+  }
   elements.form.addEventListener("submit", handleSearch);
   elements.clearBtn.addEventListener("click", handleClear);
   elements.queryInput.addEventListener("input", handleQueryInput);
