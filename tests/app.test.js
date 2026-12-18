@@ -316,3 +316,201 @@ test("translateAuthError traduz erros comuns do Supabase", function () {
   assert.equal(core.translateAuthError("Password should be at least 6 characters"), "A senha precisa ter pelo menos 6 caracteres.");
 });
 
+const ATOM_NS = "http://www.w3.org/2005/Atom";
+const OPENSEARCH_NS = "http://a9.com/-/spec/opensearch/1.1/";
+const ARXIV_NS = "http://arxiv.org/schemas/atom";
+
+function fakeNode(textContent, attributes) {
+  return {
+    textContent: textContent === undefined ? "" : textContent,
+    getAttribute: function (name) {
+      if (attributes !== undefined && Object.prototype.hasOwnProperty.call(attributes, name) === true) {
+        return attributes[name];
+      }
+      return "";
+    },
+    getElementsByTagNameNS: function () {
+      return [];
+    }
+  };
+}
+
+function fakeArxivEntry(values) {
+  let linkValues = values.links;
+
+  if (Array.isArray(linkValues) === false) {
+    linkValues = [];
+  }
+
+  const authors = values.authors.map(function (name) {
+    const author = fakeNode("");
+    author.getElementsByTagNameNS = function (namespace, tagName) {
+      if (namespace === ATOM_NS && tagName === "name") {
+        return [fakeNode(name)];
+      }
+      return [];
+    };
+    return author;
+  });
+  const categories = values.categories.map(function (term) {
+    return fakeNode("", { term: term });
+  });
+  const links = linkValues.map(function (link) {
+    return fakeNode("", link);
+  });
+  const entry = fakeNode("");
+
+  entry.getElementsByTagNameNS = function (namespace, tagName) {
+    if (namespace === ATOM_NS) {
+      if (tagName === "author") {
+        return authors;
+      }
+      if (tagName === "category") {
+        return categories;
+      }
+      if (tagName === "link") {
+        return links;
+      }
+      if (Object.prototype.hasOwnProperty.call(values, tagName) === true) {
+        return [fakeNode(values[tagName])];
+      }
+    }
+    if (namespace === ARXIV_NS) {
+      if (tagName === "primary_category") {
+        return values.primaryCategory !== "" ? [fakeNode("", { term: values.primaryCategory })] : [];
+      }
+      if (tagName === "doi") {
+        return values.doi !== "" ? [fakeNode(values.doi)] : [];
+      }
+    }
+    return [];
+  };
+
+  return entry;
+}
+
+function fakeArxivDocument(entries, total) {
+  const doc = fakeNode("");
+
+  doc.getElementsByTagNameNS = function (namespace, tagName) {
+    if (namespace === OPENSEARCH_NS && tagName === "totalResults") {
+      return [fakeNode(String(total))];
+    }
+    if (namespace === ATOM_NS && tagName === "entry") {
+      return entries;
+    }
+    return [];
+  };
+
+  return doc;
+}
+
+test("getArxivSort usa relevância apenas com busca na aba Para você", function () {
+  assert.deepEqual(core.getArxivSort("for-you", "transformers"), { sortBy: "relevance", sortOrder: "descending" });
+  assert.deepEqual(core.getArxivSort("for-you", ""), { sortBy: "submittedDate", sortOrder: "descending" });
+  assert.deepEqual(core.getArxivSort("cited", "transformers"), { sortBy: "submittedDate", sortOrder: "descending" });
+});
+
+test("buildArxivUrl monta consulta, paginação por offset e ordenação no proxy", function () {
+  const currentYear = new Date().getFullYear();
+  const url = core.buildArxivUrl({
+    query: "memory forensics",
+    subfield: "1707",
+    tab: "recent",
+    fromYear: "2020",
+    page: 2
+  }, { proxyUrl: "https://proxy.example/api/arxiv" });
+  const parsed = new URL(url);
+
+  assert.equal(parsed.origin + parsed.pathname, "https://proxy.example/api/arxiv");
+  assert.match(parsed.searchParams.get("search_query"), /cat:cs\.CV/);
+  assert.match(parsed.searchParams.get("search_query"), /all:"memory forensics"/);
+  assert.match(parsed.searchParams.get("search_query"), new RegExp("submittedDate:\\[202001010000 TO " + String(currentYear) + "12312359\\]"));
+  assert.equal(parsed.searchParams.get("start"), "10");
+  assert.equal(parsed.searchParams.get("max_results"), "10");
+  assert.equal(parsed.searchParams.get("sortBy"), "submittedDate");
+  assert.equal(parsed.searchParams.get("sortOrder"), "descending");
+});
+
+test("buildArxivUrl usa os subcampos preferidos quando não há categoria manual", function () {
+  const url = core.buildArxivUrl({
+    query: "",
+    subfield: "",
+    tab: "for-you",
+    fromYear: "",
+    page: 1,
+    preferredSubfields: ["1702", "1712", "1702"]
+  }, { proxyUrl: "/api/arxiv" });
+  const searchQuery = new URL(url, "https://example.com").searchParams.get("search_query");
+
+  assert.match(searchQuery, /\(cat:cs\.AI OR cat:cs\.SE\)/);
+  assert.doesNotMatch(searchQuery, /submittedDate/);
+});
+
+test("normalizeArxivId remove a versão e aceita identificadores antigos", function () {
+  assert.equal(core.normalizeArxivId("http://arxiv.org/abs/2601.12345v3"), "2601.12345");
+  assert.equal(core.normalizeArxivId("https://arxiv.org/pdf/hep-ex/0307015v1"), "hep-ex/0307015");
+  assert.equal(core.normalizeArxivId(""), "");
+});
+
+test("arxivEntryToWork converte uma entrada Atom para o formato de work", function () {
+  const work = core.arxivEntryToWork({
+    id: "http://arxiv.org/abs/2601.12345v2",
+    title: "Um artigo sobre grafos",
+    summary: "Resumo curto sobre grafos.",
+    published: "2026-01-02T10:00:00Z",
+    authors: ["Ana Silva", "Bruno Souza"],
+    categories: ["cs.LG", "cs.AI"],
+    primaryCategory: "cs.LG",
+    absUrl: "http://arxiv.org/abs/2601.12345v2",
+    pdfUrl: "http://arxiv.org/pdf/2601.12345v2",
+    doi: "10.1234/exemplo"
+  });
+
+  assert.equal(work.id, "https://arxiv.org/abs/2601.12345");
+  assert.equal(work.display_name, "Um artigo sobre grafos");
+  assert.equal(work.publication_year, 2026);
+  assert.equal(work.cited_by_count, 0);
+  assert.equal(work.open_access.is_oa, true);
+  assert.equal(work.open_access.oa_url, "http://arxiv.org/pdf/2601.12345v2");
+  assert.equal(work.authorships.length, 2);
+  assert.equal(work.primary_topic.subfield.id, "subfields/1702");
+  assert.equal(work.topics.length, 1);
+  assert.equal(work.doi, "https://doi.org/10.1234/exemplo");
+  assert.equal(core.buildAbstractText(work.abstract_inverted_index), "Resumo curto sobre grafos.");
+  assert.equal(core.normalizeText(work.primary_location.source.display_name), "arXiv");
+});
+
+test("parseArxivDocument lê entradas e reconhece respostas de erro", function () {
+  const entry = fakeArxivEntry({
+    id: "http://arxiv.org/abs/2601.12345v1",
+    title: "Artigo de teste",
+    summary: "Resumo de teste.",
+    published: "2026-01-02T10:00:00Z",
+    authors: ["Ana Silva"],
+    categories: ["cs.AI"],
+    primaryCategory: "cs.AI",
+    doi: ""
+  });
+  const parsed = core.parseArxivDocument(fakeArxivDocument([entry], 321));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.data.meta.count, 321);
+  assert.equal(parsed.data.results.length, 1);
+  assert.equal(parsed.data.results[0].primary_topic.subfield.display_name, "Inteligência Artificial");
+
+  const errorEntry = fakeArxivEntry({
+    id: "http://arxiv.org/api/errors#incorrect_id_format",
+    title: "Error",
+    summary: "incorrect id format",
+    published: "",
+    authors: [],
+    categories: [],
+    primaryCategory: "",
+    links: [],
+    doi: ""
+  });
+  const failed = core.parseArxivDocument(fakeArxivDocument([errorEntry], 1));
+  assert.equal(failed.ok, false);
+  assert.equal(failed.error, "incorrect id format");
+});
+

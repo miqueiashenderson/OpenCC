@@ -1,10 +1,11 @@
 # OpenCSArticles
 
-OpenCSArticles é um site minimalista ([opencsarticles.vercel.app](https://opencsarticles.vercel.app/)) para explorar artigos científicos de **Ciência da Computação** e seus subtemas, usando a API pública do [OpenAlex](https://openalex.org).
+OpenCSArticles é um site minimalista ([opencsarticles.vercel.app](https://opencsarticles.vercel.app/)) para explorar artigos científicos de **Ciência da Computação** e seus subtemas, usando as APIs públicas do [OpenAlex](https://openalex.org) e do [arXiv](https://arxiv.org). A fonte é escolhida no seletor **Fonte** na barra do feed.
 
 ## O que o projeto faz
 
-- Busca artigos por palavra-chave (com debounce e cancelamento de requisições antigas).
+- Busca artigos por palavra-chave (com debounce e cancelamento de requisições antigas) em duas fontes: OpenAlex ou arXiv.
+- Consulta o arXiv por proxy próprio (`api/arxiv.js`), já que `export.arxiv.org` não envia cabeçalhos CORS para o navegador.
 - Filtra por subtemas de Ciência da Computação (IA, redes, visão computacional, engenharia de software, etc.).
 - Organiza o conteúdo em um feed dinâmico com abas **Para você**, **Recentes**, **Mais citados** e **Salvos**.
 - Carrega mais artigos por paginação + scroll infinito, com botão acessível “Carregar mais artigos” como alternativa.
@@ -26,7 +27,7 @@ Como é um site estático, basta abrir o arquivo `index.html` no navegador.
 Alternativa (recomendada) com um servidor local:
 
 ```bash
-python3 -m http.server 8000
+npm run dev
 ```
 
 Depois acesse:
@@ -34,6 +35,8 @@ Depois acesse:
 ```text
 http://localhost:8000
 ```
+
+O `npm run dev` é necessário para usar a fonte **arXiv** em desenvolvimento: ele serve os arquivos estáticos e expõe `/api/arxiv`, emulando a função da Vercel. Com `python3 -m http.server` o OpenAlex funciona, mas o arXiv não (o proxy não existe).
 
 ## Testes
 
@@ -55,15 +58,19 @@ node --test tests
 .
 ├── index.html          # Estrutura da página
 ├── styles.css          # Estilos (layout responsivo, temas claro e noturno)
-├── app.js              # Integração com OpenAlex/Supabase, estado e renderização
+├── app.js              # Integração com OpenAlex/arXiv/Supabase, estado e renderização
 ├── openalex-config.js  # Configuração pública opcional do OpenAlex (chave e mailto)
+├── arxiv-config.js     # URL do proxy do arXiv (sem chave: a API é pública)
+├── api/
+│   └── arxiv.js        # Função Vercel que consulta a API do arXiv e resolve CORS
+├── dev-server.js       # Servidor local que emula /api/arxiv
 ├── supabase-config.js  # URL e chave publishable pública do Supabase
 ├── supabase/
 │   └── migrations/
 │       └── 20261218000000_init.sql  # Tabelas, índices, trigger e políticas RLS
 ├── tests/
 │   └── app.test.js     # Testes unitários com node:test
-├── package.json        # Script de testes (sem dependências de runtime)
+├── package.json        # Scripts de testes e servidor local (sem dependências)
 └── README.md
 ```
 
@@ -136,13 +143,36 @@ Limitações dessa prévia:
 - Testes unitários com `node:test`, sem dependências externas.
 - Remoção de CSS morto e substituição de `transition: all` por propriedades específicas.
 
-## Fonte de dados
+## Fontes de dados
+
+### OpenAlex
 
 Os dados são consultados diretamente da API do OpenAlex:
 
 - https://api.openalex.org/works
 
 O projeto usa o campo de Ciência da Computação (`primary_topic.field.id:17`) como base e permite refinar por subcampos (subfields) do próprio OpenAlex.
+
+### arXiv
+
+A fonte **arXiv** usa a API pública Atom:
+
+- https://export.arxiv.org/api/query
+
+Não há cadastro, chave de API nem aprovação: basta consumir o endpoint. Como `export.arxiv.org` não responde com `Access-Control-Allow-Origin`, o frontend chama `/api/arxiv`, uma função Vercel que repassa a consulta e devolve o XML. A URL do proxy fica em `arxiv-config.js`.
+
+Detalhes da integração:
+
+- Categorias do OpenAlex são traduzidas para categorias arXiv (por exemplo, Visão Computacional → `cs.CV`, Inteligência Artificial → `cs.AI`/`cs.LG`); sem categoria, usa `cat:cs.*`.
+- Paginação por `start`/`max_results` (offset), em vez do `cursor` do OpenAlex.
+- Ordenação por `submittedDate` (ou `relevance` quando há busca); a aba **Mais citados** é desativada porque o arXiv não informa contagem de citações.
+- Os campos Atom são convertidos para o mesmo formato de `work` usado pelos cards, incluindo resumo, autores, DOI, categoria principal e link do PDF.
+- O proxy cacheia a resposta por 24 horas e limita `max_results` a 2000, conforme recomendado pelo arXiv.
+- Parâmetro de URL `source=arxiv` abre a página já com essa fonte selecionada.
+
+Atribuição exigida pelos termos de uso: **“Thank you to arXiv for use of its open access interoperability.”**
+
+Documentação oficial: https://info.arxiv.org/help/api/index.html
 
 ## Deploy no Vercel
 
@@ -152,6 +182,8 @@ O projeto é um site estático puro (sem build e sem dependências de runtime). 
 2. Framework preset: **Other**.
 3. Build command: vazio (ou `echo "sem build"`).
 4. Output directory: `.` (raiz do projeto).
+
+O Vercel detecta automaticamente `api/arxiv.js` como Serverless Function e a publica em `/api/arxiv`. Nenhuma configuração adicional é necessária; confirme apenas que a função aparece na aba **Functions** do deploy.
 
 ### Variáveis de ambiente
 

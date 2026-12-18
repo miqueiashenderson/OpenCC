@@ -7,6 +7,42 @@ const REQUEST_TIMEOUT_MS = 15000;
 const SEARCH_DEBOUNCE_MS = 450;
 const CACHE_LIMIT = 30;
 const OPENALEX_MAILTO = "";
+const ARXIV_DEFAULT_PROXY = "/api/arxiv";
+const ARXIV_PER_PAGE = 10;
+const ARXIV_CATEGORY_ALL = "cs.*";
+
+const ATOM_NS = "http://www.w3.org/2005/Atom";
+const OPENSEARCH_NS = "http://a9.com/-/spec/opensearch/1.1/";
+const ARXIV_NS = "http://arxiv.org/schemas/atom";
+
+const ARXIV_SUBFIELD_CATEGORIES = {
+  "1702": "cs.AI",
+  "1703": "cs.CC",
+  "1704": "cs.GR",
+  "1705": "cs.NI",
+  "1706": "cs.CY",
+  "1707": "cs.CV",
+  "1708": "cs.AR",
+  "1709": "cs.HC",
+  "1710": "cs.DB",
+  "1711": "cs.SD",
+  "1712": "cs.SE"
+};
+
+const ARXIV_CATEGORY_SUBFIELDS = {
+  "cs.AI": "1702",
+  "cs.AR": "1708",
+  "cs.CC": "1703",
+  "cs.CV": "1707",
+  "cs.CY": "1706",
+  "cs.DB": "1710",
+  "cs.GR": "1704",
+  "cs.HC": "1709",
+  "cs.LG": "1702",
+  "cs.NI": "1705",
+  "cs.SD": "1711",
+  "cs.SE": "1712"
+};
 
 const FEED_TABS = ["for-you", "recent", "cited", "saved"];
 
@@ -96,6 +132,8 @@ function getElements() {
       searchBtn: document.getElementById("search-btn"),
       clearBtn: document.getElementById("clear-btn"),
       feedTabs: document.querySelectorAll(".feed-tab"),
+      citedTab: document.querySelector('[data-feed-tab="cited"]'),
+      sourceSelect: document.getElementById("source-select"),
       savedTools: document.getElementById("saved-tools"),
       exportSavedBtn: document.getElementById("export-saved-btn"),
       importSavedInput: document.getElementById("import-saved-input"),
@@ -266,6 +304,17 @@ function getSortForTab(tab, query) {
   return result;
 }
 
+function getArxivSort(tab, query) {
+  let sortBy = "submittedDate";
+  let sortOrder = "descending";
+
+  if (tab === "for-you" && query !== "") {
+    sortBy = "relevance";
+  }
+
+  return { sortBy: sortBy, sortOrder: sortOrder };
+}
+
 function readFormState(cursorValue, pageValue) {
   const elements = getElements();
   const yearValidation = validateFromYear(elements.fromYearInput.value);
@@ -285,6 +334,7 @@ function readFormState(cursorValue, pageValue) {
     page: page,
     cursor: cursorValue,
     tab: appState.activeTab,
+    source: getSelectedSource(),
     preferredSubfields: []
   };
 
@@ -323,6 +373,29 @@ function hasOpenAlexApiKey() {
   }
 
   return hasKey;
+}
+
+function getArxivConfig() {
+  let proxyUrl = ARXIV_DEFAULT_PROXY;
+
+  if (typeof window !== "undefined" && window.OPENCSARTICLES_ARXIV !== undefined && window.OPENCSARTICLES_ARXIV !== null) {
+    if (typeof window.OPENCSARTICLES_ARXIV.proxyUrl === "string" && window.OPENCSARTICLES_ARXIV.proxyUrl.trim() !== "") {
+      proxyUrl = window.OPENCSARTICLES_ARXIV.proxyUrl.trim();
+    }
+  }
+
+  return { proxyUrl: proxyUrl };
+}
+
+function getSelectedSource() {
+  let source = "openalex";
+  const elements = getElements();
+
+  if (elements.sourceSelect !== null && elements.sourceSelect !== undefined && elements.sourceSelect.value === "arxiv") {
+    source = "arxiv";
+  }
+
+  return source;
 }
 
 function buildApiUrl(formState, openAlexConfig) {
@@ -408,6 +481,87 @@ function buildApiUrl(formState, openAlexConfig) {
 
   url = API_BASE + "?" + params.toString();
   return url;
+}
+
+function buildArxivCategoryExpression(formState) {
+  let result = "cat:" + ARXIV_CATEGORY_ALL;
+
+  if (formState.subfield !== "" && ARXIV_SUBFIELD_CATEGORIES[formState.subfield] !== undefined) {
+    result = "cat:" + ARXIV_SUBFIELD_CATEGORIES[formState.subfield];
+  } else if (Array.isArray(formState.preferredSubfields) === true && formState.preferredSubfields.length > 0) {
+    const categories = [];
+    let index = 0;
+    while (index < formState.preferredSubfields.length && categories.length < 5) {
+      const category = ARXIV_SUBFIELD_CATEGORIES[formState.preferredSubfields[index]];
+      if (category !== undefined && categories.includes(category) === false) {
+        categories.push(category);
+      }
+      index = index + 1;
+    }
+
+    if (categories.length > 0) {
+      const terms = [];
+      let termIndex = 0;
+      while (termIndex < categories.length) {
+        terms.push("cat:" + categories[termIndex]);
+        termIndex = termIndex + 1;
+      }
+      result = "(" + terms.join(" OR ") + ")";
+    }
+  }
+
+  return result;
+}
+
+function buildArxivDateExpression(fromYear) {
+  let result = "";
+  const year = normalizeText(fromYear);
+
+  if (/^\d{4}$/.test(year) === true) {
+    const currentYear = new Date().getFullYear();
+    let endYear = currentYear;
+
+    if (Number(year) > currentYear) {
+      endYear = Number(year);
+    }
+
+    result = "submittedDate:[" + year + "01010000 TO " + String(endYear) + "12312359]";
+  }
+
+  return result;
+}
+
+function buildArxivUrl(formState, arxivConfig) {
+  let config = arxivConfig;
+  const params = new URLSearchParams();
+  const parts = [buildArxivCategoryExpression(formState)];
+  const query = normalizeText(formState.query).replace(/["\\]/g, " ").replace(/\s+/g, " ").trim();
+  const sort = getArxivSort(formState.tab, query);
+  let page = 1;
+
+  if (config === undefined || config === null) {
+    config = getArxivConfig();
+  }
+  if (typeof formState.page === "number" && formState.page > 0) {
+    page = formState.page;
+  }
+
+  if (query !== "") {
+    parts.push('all:"' + query + '"');
+  }
+
+  const dateExpression = buildArxivDateExpression(formState.fromYear);
+  if (dateExpression !== "") {
+    parts.push(dateExpression);
+  }
+
+  params.set("search_query", parts.join(" AND "));
+  params.set("start", String((page - 1) * ARXIV_PER_PAGE));
+  params.set("max_results", String(ARXIV_PER_PAGE));
+  params.set("sortBy", sort.sortBy);
+  params.set("sortOrder", sort.sortOrder);
+
+  return config.proxyUrl + "?" + params.toString();
 }
 
 function getNextPage(currentPage, totalCount, worksCount) {
@@ -2001,7 +2155,13 @@ function renderTags(tags) {
 
 function buildWorkCardHtml(work, position) {
   let html = "";
+  let sourceName = "OpenAlex";
   const workId = normalizeText(work.id);
+
+  if (work.source === "arxiv") {
+    sourceName = "arXiv";
+  }
+
   let titleText = normalizeText(work.display_name);
   if (titleText === "") {
     titleText = "Sem título";
@@ -2079,7 +2239,7 @@ function buildWorkCardHtml(work, position) {
         "</div>" +
       "</div>";
   } else {
-    hoverText = "Resumo não disponível no OpenAlex para este artigo. Abra o título para acessar o trabalho.";
+    hoverText = "Resumo não disponível no " + sourceName + " para este artigo. Abra o título para acessar o trabalho.";
   }
 
   const titleHoverHtml =
@@ -2090,7 +2250,7 @@ function buildWorkCardHtml(work, position) {
 
   const workUrl = sanitizeUrl(work.id);
   if (workUrl !== "") {
-    openAlexLinkHtml = '<a class="result-link result-link-muted" href="' + escapeHtml(workUrl) + '" target="_blank" rel="noopener noreferrer" aria-label="Abrir registro no OpenAlex de ' + titleAria + '">OpenAlex</a>';
+    openAlexLinkHtml = '<a class="result-link result-link-muted" href="' + escapeHtml(workUrl) + '" target="_blank" rel="noopener noreferrer" aria-label="Abrir registro no ' + sourceName + ' de ' + titleAria + '">' + sourceName + '</a>';
   }
 
   html =
@@ -2278,10 +2438,15 @@ function createOgObserver() {
 function renderLoading() {
   const elements = getElements();
   const skeletons = [];
+  let sourceName = "OpenAlex";
   let index = 0;
 
+  if (getSelectedSource() === "arxiv") {
+    sourceName = "arXiv";
+  }
+
   elements.statusBanner.className = "status-banner is-visible is-loading";
-  elements.statusBanner.textContent = "Buscando artigos no OpenAlex...";
+  elements.statusBanner.textContent = "Buscando artigos no " + sourceName + "...";
   elements.resultsMeta.textContent = "Carregando...";
   elements.resultsList.className = "results-list";
 
@@ -2521,6 +2686,377 @@ function storeCachedResponse(url, data) {
   appState.cache.set(url, data);
 }
 
+function getFirstNamespaceText(node, namespace, tagName) {
+  let result = "";
+  const nodes = node.getElementsByTagNameNS(namespace, tagName);
+
+  if (nodes.length > 0 && nodes[0].textContent !== null && nodes[0].textContent !== undefined) {
+    result = normalizeText(nodes[0].textContent.replace(/\s+/g, " "));
+  }
+
+  return result;
+}
+
+function normalizeArxivId(value) {
+  let result = "";
+  const text = normalizeText(value);
+  const match = text.match(/arxiv\.org\/(?:abs|pdf)\/([^?#\s]+)/);
+
+  if (match !== null && match[1] !== "") {
+    result = match[1].replace(/v\d+$/, "");
+  }
+
+  return result;
+}
+
+function buildArxivAbstractIndex(summary) {
+  let result = {};
+  const text = normalizeText(summary);
+
+  if (text !== "") {
+    const words = text.split(/\s+/);
+    let index = 0;
+
+    while (index < words.length) {
+      const word = words[index];
+      if (Array.isArray(result[word]) === false) {
+        result[word] = [];
+      }
+      result[word].push(index);
+      index = index + 1;
+    }
+  }
+
+  return result;
+}
+
+function readArxivEntry(entry) {
+  let result = {
+    id: "",
+    title: "",
+    summary: "",
+    published: "",
+    authors: [],
+    categories: [],
+    primaryCategory: "",
+    absUrl: "",
+    pdfUrl: "",
+    doi: ""
+  };
+  let index = 0;
+
+  result.id = getFirstNamespaceText(entry, ATOM_NS, "id");
+  result.title = getFirstNamespaceText(entry, ATOM_NS, "title");
+  result.summary = getFirstNamespaceText(entry, ATOM_NS, "summary");
+  result.published = getFirstNamespaceText(entry, ATOM_NS, "published");
+
+  const authorNodes = entry.getElementsByTagNameNS(ATOM_NS, "author");
+  while (index < authorNodes.length) {
+    const name = getFirstNamespaceText(authorNodes[index], ATOM_NS, "name");
+    if (name !== "") {
+      result.authors.push(name);
+    }
+    index = index + 1;
+  }
+
+  index = 0;
+  const categoryNodes = entry.getElementsByTagNameNS(ATOM_NS, "category");
+  while (index < categoryNodes.length) {
+    const term = normalizeText(categoryNodes[index].getAttribute("term"));
+    if (term !== "" && result.categories.includes(term) === false) {
+      result.categories.push(term);
+    }
+    index = index + 1;
+  }
+
+  const primaryNodes = entry.getElementsByTagNameNS(ARXIV_NS, "primary_category");
+  if (primaryNodes.length > 0) {
+    result.primaryCategory = normalizeText(primaryNodes[0].getAttribute("term"));
+  }
+  if (result.primaryCategory === "" && result.categories.length > 0) {
+    result.primaryCategory = result.categories[0];
+  }
+
+  index = 0;
+  const linkNodes = entry.getElementsByTagNameNS(ATOM_NS, "link");
+  while (index < linkNodes.length) {
+    const link = linkNodes[index];
+    const href = normalizeText(link.getAttribute("href"));
+    const rel = normalizeText(link.getAttribute("rel"));
+    const title = normalizeText(link.getAttribute("title"));
+
+    if (rel === "alternate" && result.absUrl === "") {
+      result.absUrl = href;
+    }
+    if (title === "pdf" && result.pdfUrl === "") {
+      result.pdfUrl = href;
+    }
+    index = index + 1;
+  }
+
+  result.doi = getFirstNamespaceText(entry, ARXIV_NS, "doi");
+  return result;
+}
+
+function arxivEntryToWork(entry) {
+  let result = null;
+  let entryId = "";
+
+  if (entry !== null && entry !== undefined) {
+    entryId = normalizeArxivId(entry.id);
+  }
+
+  if (entryId !== "") {
+    let absUrl = sanitizeUrl(entry.absUrl);
+    const pdfUrl = sanitizeUrl(entry.pdfUrl);
+    const primaryCategory = normalizeText(entry.primaryCategory);
+    const authorships = [];
+    const topics = [];
+    let primarySubfieldId = "";
+    let primarySubfieldPath = "";
+    let primarySubfieldName = "Ciência da Computação";
+    let doi = null;
+    let publicationYear = null;
+    let authorIndex = 0;
+    let categoryIndex = 0;
+
+    if (absUrl === "") {
+      absUrl = "https://arxiv.org/abs/" + entryId;
+    }
+    if (ARXIV_CATEGORY_SUBFIELDS[primaryCategory] !== undefined) {
+      primarySubfieldId = ARXIV_CATEGORY_SUBFIELDS[primaryCategory];
+      primarySubfieldPath = "subfields/" + primarySubfieldId;
+      primarySubfieldName = SUBFIELD_NAMES[primarySubfieldId];
+    }
+
+    const yearMatch = normalizeText(entry.published).match(/^(\d{4})/);
+    if (yearMatch !== null) {
+      publicationYear = Number(yearMatch[1]);
+    }
+
+    while (authorIndex < entry.authors.length) {
+      authorships.push({
+        author: { display_name: entry.authors[authorIndex] }
+      });
+      authorIndex = authorIndex + 1;
+    }
+
+    while (categoryIndex < entry.categories.length) {
+      const category = entry.categories[categoryIndex];
+      if (ARXIV_CATEGORY_SUBFIELDS[category] !== undefined) {
+        const subfieldId = ARXIV_CATEGORY_SUBFIELDS[category];
+        const subfieldPath = "subfields/" + subfieldId;
+        let alreadyAdded = false;
+        let topicIndex = 0;
+
+        while (topicIndex < topics.length && alreadyAdded === false) {
+          if (topics[topicIndex].subfield.id === subfieldPath) {
+            alreadyAdded = true;
+          }
+          topicIndex = topicIndex + 1;
+        }
+
+        if (alreadyAdded === false) {
+          topics.push({
+            display_name: SUBFIELD_NAMES[subfieldId],
+            subfield: {
+              id: subfieldPath,
+              display_name: SUBFIELD_NAMES[subfieldId]
+            }
+          });
+        }
+      }
+      categoryIndex = categoryIndex + 1;
+    }
+
+    if (entry.doi !== "") {
+      doi = sanitizeUrl("https://doi.org/" + entry.doi);
+      if (doi === "") {
+        doi = null;
+      }
+    }
+
+    result = {
+      id: "https://arxiv.org/abs/" + entryId,
+      display_name: normalizeText(entry.title),
+      publication_year: publicationYear,
+      publication_date: normalizeText(entry.published).slice(0, 10),
+      cited_by_count: 0,
+      open_access: { is_oa: true, oa_url: pdfUrl },
+      primary_location: {
+        landing_page_url: absUrl,
+        pdf_url: pdfUrl,
+        source: { display_name: "arXiv" }
+      },
+      best_oa_location: { landing_page_url: absUrl, pdf_url: pdfUrl },
+      authorships: authorships,
+      primary_topic: {
+        subfield: {
+          id: primarySubfieldPath,
+          display_name: primarySubfieldName
+        }
+      },
+      topics: topics,
+      doi: doi,
+      type: "preprint",
+      abstract_inverted_index: buildArxivAbstractIndex(entry.summary),
+      source: "arxiv"
+    };
+  }
+
+  return result;
+}
+
+function parseArxivDocument(doc) {
+  let result = { ok: false, error: "", data: null };
+  const totalText = getFirstNamespaceText(doc, OPENSEARCH_NS, "totalResults");
+  const entries = doc.getElementsByTagNameNS(ATOM_NS, "entry");
+  const works = [];
+  let total = 0;
+  let index = 0;
+  let errorMessage = "";
+
+  if (/^\d+$/.test(totalText) === true) {
+    total = Number(totalText);
+  }
+
+  while (index < entries.length) {
+    const entryId = getFirstNamespaceText(entries[index], ATOM_NS, "id");
+
+    if (entryId.indexOf("/api/errors#") >= 0) {
+      errorMessage = getFirstNamespaceText(entries[index], ATOM_NS, "summary");
+      if (errorMessage === "") {
+        errorMessage = "A consulta ao arXiv não foi aceita. Revise os filtros e tente novamente.";
+      }
+    } else {
+      const work = arxivEntryToWork(readArxivEntry(entries[index]));
+      if (work !== null) {
+        works.push(work);
+      }
+    }
+    index = index + 1;
+  }
+
+  if (errorMessage === "") {
+    result = {
+      ok: true,
+      error: "",
+      data: { results: works, meta: { count: total } }
+    };
+  } else {
+    result = { ok: false, error: errorMessage, data: null };
+  }
+
+  return result;
+}
+
+function parseArxivFeed(xml) {
+  let result = { ok: false, error: "", data: null };
+  const text = normalizeText(xml);
+
+  if (text === "") {
+    result.error = "O arXiv não retornou uma resposta válida.";
+  } else if (typeof DOMParser === "undefined") {
+    result.error = "Este navegador não consegue ler a resposta do arXiv.";
+  } else {
+    try {
+      const doc = new DOMParser().parseFromString(text, "application/xml");
+      const parserErrors = doc.getElementsByTagNameNS("http://www.w3.org/1999/xhtml", "parsererror");
+
+      if (parserErrors.length > 0) {
+        result.error = "A resposta do arXiv não pôde ser lida.";
+      } else {
+        result = parseArxivDocument(doc);
+      }
+    } catch (error) {
+      result.error = "A resposta do arXiv não pôde ser lida.";
+    }
+  }
+
+  return result;
+}
+
+async function fetchArxivFeed(url, signal) {
+  let result = {
+    ok: false,
+    data: null,
+    error: "",
+    aborted: false
+  };
+
+  if (appState.cache.has(url) === true) {
+    result = {
+      ok: true,
+      data: appState.cache.get(url),
+      error: "",
+      aborted: false
+    };
+  } else {
+    try {
+      const response = await fetch(url, {
+        method: "GET",
+        headers: {
+          "Accept": "application/atom+xml"
+        },
+        signal: signal
+      });
+
+      if (response.ok === true) {
+        const parsed = parseArxivFeed(await response.text());
+
+        if (parsed.ok === true) {
+          storeCachedResponse(url, parsed.data);
+          result = {
+            ok: true,
+            data: parsed.data,
+            error: "",
+            aborted: false
+          };
+        } else {
+          result = {
+            ok: false,
+            data: null,
+            error: parsed.error,
+            aborted: false
+          };
+        }
+      } else {
+        let message = "Não foi possível carregar os artigos do arXiv (HTTP " + String(response.status) + ").";
+
+        if (response.status === 404) {
+          message = "O proxy do arXiv não está disponível. Configure proxyUrl em arxiv-config.js ou publique a função em api/arxiv.js.";
+        } else if (response.status >= 500) {
+          message = "O arXiv está instável no momento (HTTP " + String(response.status) + "). Tente novamente em instantes.";
+        }
+        result = {
+          ok: false,
+          data: null,
+          error: message,
+          aborted: false
+        };
+      }
+    } catch (error) {
+      if (error !== null && error !== undefined && error.name === "AbortError") {
+        result = {
+          ok: false,
+          data: null,
+          error: "A busca no arXiv demorou mais que o esperado. Tente novamente.",
+          aborted: true
+        };
+      } else {
+        result = {
+          ok: false,
+          data: null,
+          error: "Falha de conexão com o proxy do arXiv. Verifique sua internet e a configuração em arxiv-config.js.",
+          aborted: false
+        };
+      }
+    }
+  }
+
+  return result;
+}
+
 async function fetchWorks(url, signal) {
   let result = {
     ok: false,
@@ -2640,6 +3176,9 @@ function syncUrl(formState) {
     if (formState.oaOnly === true) {
       params.set("oa", "1");
     }
+    if (formState.source === "arxiv") {
+      params.set("source", "arxiv");
+    }
 
     const queryString = params.toString();
     let nextUrl = window.location.pathname;
@@ -2670,7 +3209,11 @@ function restoreStateFromUrl() {
     const sort = params.get("sort");
     const fromYear = params.get("from");
     const oa = params.get("oa");
+    const source = params.get("source");
 
+    if (source === "arxiv" && elements.sourceSelect !== null && elements.sourceSelect !== undefined) {
+      elements.sourceSelect.value = "arxiv";
+    }
     if (query !== null) {
       elements.queryInput.value = query;
     }
@@ -3092,6 +3635,36 @@ function updateActiveTabUI() {
   }
 }
 
+function updateSourceUI() {
+  const elements = getElements();
+  let isArxiv = false;
+
+  if (getSelectedSource() === "arxiv") {
+    isArxiv = true;
+  }
+
+  if (elements.citedTab !== null && elements.citedTab !== undefined) {
+    elements.citedTab.disabled = isArxiv;
+    if (isArxiv === true) {
+      elements.citedTab.setAttribute("aria-disabled", "true");
+      elements.citedTab.title = "O arXiv não informa contagem de citações.";
+    } else {
+      elements.citedTab.removeAttribute("aria-disabled");
+      elements.citedTab.removeAttribute("title");
+    }
+  }
+
+  if (isArxiv === true && appState.activeTab === "cited") {
+    appState.activeTab = "recent";
+    updateActiveTabUI();
+  }
+}
+
+function handleSourceChange() {
+  updateSourceUI();
+  triggerSearchNow();
+}
+
 function setActiveTab(tab) {
   if (FEED_TABS.includes(tab) === true && tab !== appState.activeTab) {
     appState.activeTab = tab;
@@ -3213,9 +3786,17 @@ async function requestFeedPage(cursorValue, pageValue, append) {
   if (yearValidation.isValid === true) {
     const requestId = appState.lastRequestId + 1;
     const formState = readFormState(cursorValue, pageValue);
-    const url = buildApiUrl(formState);
+    const isArxiv = formState.source === "arxiv";
+    let url = "";
+
+    if (isArxiv === true) {
+      url = buildArxivUrl(formState);
+    } else {
+      url = buildApiUrl(formState);
+    }
+
     const appendMode = append === true;
-    const cursorMode = cursorValue !== null && cursorValue !== undefined;
+    const cursorMode = cursorValue !== null && cursorValue !== undefined && isArxiv === false;
     let shouldApply = false;
 
     if (appState.activeController !== null) {
@@ -3244,7 +3825,13 @@ async function requestFeedPage(cursorValue, pageValue, append) {
     const timeoutId = window.setTimeout(function () {
       controller.abort();
     }, REQUEST_TIMEOUT_MS);
-    const response = await fetchWorks(url, controller.signal);
+
+    let response = null;
+    if (isArxiv === true) {
+      response = await fetchArxivFeed(url, controller.signal);
+    } else {
+      response = await fetchWorks(url, controller.signal);
+    }
     window.clearTimeout(timeoutId);
 
     if (requestId === appState.lastRequestId) {
@@ -3341,7 +3928,8 @@ async function performSearch() {
     appState.nextCursor = "";
     appState.nextPage = 0;
     appState.pendingRetry = "";
-    if (hasOpenAlexApiKey() === true) {
+
+    if (hasOpenAlexApiKey() === true && getSelectedSource() !== "arxiv") {
       await requestFeedPage("*", 1, false);
     } else {
       await requestFeedPage(null, 1, false);
@@ -3600,6 +4188,7 @@ function init() {
   restoreStateFromUrl();
   applyTheme(resolveInitialTheme());
   updateActiveTabUI();
+  updateSourceUI();
   renderPreferenceChips();
 
   elements.themeToggle.addEventListener("click", handleThemeToggle);
@@ -3610,6 +4199,9 @@ function init() {
   elements.fromYearInput.addEventListener("input", handleYearInput);
   elements.fromYearInput.addEventListener("change", handleYearChange);
   elements.oaOnlyInput.addEventListener("change", handleFilterChange);
+  if (elements.sourceSelect !== null && elements.sourceSelect !== undefined) {
+    elements.sourceSelect.addEventListener("change", handleSourceChange);
+  }
   elements.resultsList.addEventListener("click", handleResultsListClick);
   elements.statusBanner.addEventListener("click", handleStatusBannerClick);
   elements.loadMoreBtn.addEventListener("click", handleLoadMoreClick);
@@ -3657,7 +4249,16 @@ if (typeof module !== "undefined" && module.exports) {
     parseFromYear,
     validateFromYear,
     getSortForTab,
+    getArxivSort,
     buildApiUrl,
+    buildArxivUrl,
+    buildArxivCategoryExpression,
+    buildArxivDateExpression,
+    normalizeArxivId,
+    buildArxivAbstractIndex,
+    readArxivEntry,
+    arxivEntryToWork,
+    parseArxivDocument,
     getNextPage,
     getWorkLink,
     getOaInfo,

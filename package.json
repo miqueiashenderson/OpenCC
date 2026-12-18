@@ -2,8 +2,9 @@
   "name": "opencsarticles",
   "version": "1.0.0",
   "private": true,
-  "description": "Explorador minimalista de artigos científicos de Ciência da Computação via OpenAlex.",
+  "description": "Explorador minimalista de artigos científicos de Ciência da Computação via OpenAlex e arXiv.",
   "scripts": {
-    "test": "node --test tests"
+    "test": "node --test tests",
+    "dev": "node dev-server.js"
   }
 }

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="OpenCSArticles — explore artigos científicos de Ciência da Computação por subtema e palavras-chave usando OpenAlex.">
+  <meta name="description" content="OpenCSArticles — explore artigos científicos de Ciência da Computação por subtema e palavras-chave usando OpenAlex e arXiv.">
   <meta name="theme-color" id="theme-color" content="#f4f2ec">
   <title>OpenCSArticles — Pesquisa em Ciência da Computação</title>
   <script>
@@ -161,11 +161,20 @@
 
       <section class="results-section" id="results-section" aria-label="Resultados" aria-busy="false">
         <div class="feed-toolbar">
-          <div class="feed-tabs" role="tablist" aria-label="Modos do feed">
-            <button type="button" class="feed-tab is-active" role="tab" aria-selected="true" data-feed-tab="for-you">Para você</button>
-            <button type="button" class="feed-tab" role="tab" aria-selected="false" data-feed-tab="recent">Recentes</button>
-            <button type="button" class="feed-tab" role="tab" aria-selected="false" data-feed-tab="cited">Mais citados</button>
-            <button type="button" class="feed-tab" role="tab" aria-selected="false" data-feed-tab="saved">Salvos</button>
+          <div class="feed-toolbar-main">
+            <div class="feed-tabs" role="tablist" aria-label="Modos do feed">
+              <button type="button" class="feed-tab is-active" role="tab" aria-selected="true" data-feed-tab="for-you">Para você</button>
+              <button type="button" class="feed-tab" role="tab" aria-selected="false" data-feed-tab="recent">Recentes</button>
+              <button type="button" class="feed-tab" role="tab" aria-selected="false" data-feed-tab="cited">Mais citados</button>
+              <button type="button" class="feed-tab" role="tab" aria-selected="false" data-feed-tab="saved">Salvos</button>
+            </div>
+            <label class="field source-field" for="source-select">
+              <span class="field-label">Fonte</span>
+              <select id="source-select" class="input input-select source-select">
+                <option value="openalex">OpenAlex</option>
+                <option value="arxiv">arXiv</option>
+              </select>
+            </label>
           </div>
           <div class="saved-tools" id="saved-tools" hidden>
             <button type="button" class="btn-tool" id="export-saved-btn">Exportar JSON</button>
@@ -200,8 +209,10 @@
         <span class="footer-brand">OpenCSArticles</span>
         <span class="footer-sep" aria-hidden="true">/</span>
         Dados abertos via <a href="https://openalex.org" target="_blank" rel="noopener noreferrer">OpenAlex</a>
+        e <a href="https://arxiv.org" target="_blank" rel="noopener noreferrer">arXiv</a>
       </p>
       <p class="footer-meta">Descoberta de artigos científicos em Ciência da Computação.</p>
+      <p class="footer-meta">Thank you to arXiv for use of its open access interoperability.</p>
     </footer>
   </div>
 
@@ -274,6 +285,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
   <script src="openalex-config.js"></script>
+  <script src="arxiv-config.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
