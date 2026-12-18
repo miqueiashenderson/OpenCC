@@ -4008,6 +4008,14 @@ function updateAuthorFilterUI() {
 }
 
 function applyAuthorFilter(id, name) {
+  const elements = getElements();
+
+  elements.queryInput.value = "";
+  elements.subfieldSelect.value = "";
+  elements.fromYearInput.value = "";
+  elements.oaOnlyInput.checked = false;
+  updateYearError(validateFromYear(""));
+
   appState.authorFilter = {
     id: normalizeText(id),
     name: normalizeText(name)
