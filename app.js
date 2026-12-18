@@ -3557,6 +3557,11 @@ async function fetchMergedFeed(formState, signal) {
       }
     }
 
+    if (formState.tab === "recent") {
+      openAlexWorks = filterPublishedWorks(openAlexWorks);
+      arxivWorks = filterPublishedWorks(arxivWorks);
+    }
+
     addMergedWorks(openAlexWorks, arxivWorks);
     round = round + 1;
   }
