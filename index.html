@@ -33,12 +33,16 @@
         </p>
         <div class="account-bar" id="account-bar" hidden>
           <div class="account-guest" id="account-guest">
+            <button type="button" class="btn-tool" id="guest-topics-btn" aria-haspopup="dialog" aria-controls="account-dialog" title="Escolher temas de interesse">Temas</button>
             <button type="button" class="btn-tool" id="login-btn">Entrar</button>
             <button type="button" class="btn-tool btn-tool-accent" id="signup-btn">Criar conta</button>
           </div>
           <div class="account-user" id="account-user" hidden>
-            <span class="account-avatar" aria-hidden="true"></span>
-            <span class="account-email" id="account-email"></span>
+            <button type="button" class="account-trigger" id="account-trigger" aria-haspopup="dialog" aria-controls="account-dialog" title="Alterar temas de interesse">
+              <span class="account-avatar" aria-hidden="true"></span>
+              <span class="account-email" id="account-email"></span>
+              <span class="account-trigger-label">Temas</span>
+            </button>
             <button type="button" class="btn-tool" id="logout-btn">Sair</button>
           </div>
         </div>
@@ -124,20 +128,11 @@
       </section>
 
       <section class="preferences-panel" id="preferences-panel" aria-label="Preferências do feed">
-        <div class="preferences-head">
-          <div class="preferences-copy">
-            <span class="preferences-mark" aria-hidden="true">✦</span>
-            <div>
-              <p class="section-kicker">Para você</p>
-              <p class="preferences-text" id="preferences-status">Escolha temas para personalizar o feed.</p>
-            </div>
-          </div>
-          <button type="button" class="btn-ghost" id="preferences-toggle" aria-expanded="false" aria-controls="preferences-body">Escolher temas</button>
-        </div>
-        <div class="preferences-body" id="preferences-body" hidden>
-          <div class="preference-chips" id="preference-chips" aria-label="Temas preferidos"></div>
-          <div class="preferences-actions">
-            <button type="button" class="btn-ghost" id="clear-preferences-btn">Limpar temas</button>
+        <div class="preferences-copy">
+          <span class="preferences-mark" aria-hidden="true">✦</span>
+          <div>
+            <p class="section-kicker">Para você</p>
+            <p class="preferences-text" id="preferences-status">Abra “Temas” no topo para escolher assuntos e personalizar o feed.</p>
           </div>
         </div>
       </section>
@@ -189,6 +184,27 @@
   </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <dialog class="account-dialog" id="account-dialog" aria-labelledby="account-dialog-title" aria-describedby="account-dialog-description">
+    <div class="account-panel">
+      <div class="account-panel-head">
+        <div>
+          <p class="section-kicker" id="account-dialog-kicker">Sua conta</p>
+          <h2 class="account-dialog-title" id="account-dialog-title">Temas de interesse</h2>
+        </div>
+        <button type="button" class="auth-close" id="account-close" aria-label="Fechar temas de interesse">×</button>
+      </div>
+      <p class="account-dialog-description" id="account-dialog-description">
+        Escolha os assuntos que você quer ver primeiro no feed “Para você”. As mudanças são salvas automaticamente.
+      </p>
+      <div class="account-topic-chips" id="preference-chips" role="group" aria-label="Temas de interesse"></div>
+      <p class="account-sync-note" id="account-sync-note">Salvo apenas neste navegador.</p>
+      <div class="account-panel-actions">
+        <button type="button" class="btn-ghost" id="clear-preferences-btn">Limpar temas</button>
+        <button type="button" class="btn-primary" id="account-done-btn">Concluir</button>
+      </div>
+    </div>
+  </dialog>
 
   <dialog class="auth-dialog" id="auth-dialog" aria-labelledby="auth-title" aria-describedby="auth-description">
     <span class="auth-bubble-trail" aria-hidden="true">

@@ -8,7 +8,7 @@ OpenCC é um site minimalista para explorar artigos científicos de **Ciência d
 - Filtra por subtemas de Ciência da Computação (IA, redes, visão computacional, engenharia de software, etc.).
 - Organiza o conteúdo em um feed dinâmico com abas **Para você**, **Recentes**, **Mais citados** e **Salvos**.
 - Carrega mais artigos por **cursor + scroll infinito**, com botão acessível “Carregar mais artigos” como alternativa.
-- Permite escolher **temas preferidos**, que filtram e ranqueiam localmente o feed “Para você”.
+- Permite escolher **temas preferidos**, que filtram e ranqueiam localmente o feed “Para você”; os temas são alterados pelo botão “Temas” no topo (ou pela própria conta, quando logado).
 - Salva artigos e marca artigos como lidos, com ações de compartilhar, exportar e importar a biblioteca em JSON.
 - Permite criar conta (e-mail e senha) para **sincronizar preferências, artigos salvos e lidos** entre dispositivos via Supabase, mantendo `localStorage` como fallback para quem não está logado.
 - Após criar a conta, oferece uma etapa para selecionar **temas de interesse** e montar o feed “Para você” já na primeira visita.

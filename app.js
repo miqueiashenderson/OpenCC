@@ -52,6 +52,7 @@ const appState = {
   authMode: "login",
   authStep: "form",
   authAnchor: null,
+  accountAnchor: null,
   authSelectedSubfields: [],
   authPendingConfirmation: false,
   authListenerAttached: false,
@@ -76,8 +77,6 @@ function getElements() {
       exportSavedBtn: document.getElementById("export-saved-btn"),
       importSavedInput: document.getElementById("import-saved-input"),
       preferencesPanel: document.getElementById("preferences-panel"),
-      preferencesToggle: document.getElementById("preferences-toggle"),
-      preferencesBody: document.getElementById("preferences-body"),
       preferencesStatus: document.getElementById("preferences-status"),
       preferenceChips: document.getElementById("preference-chips"),
       clearPreferencesBtn: document.getElementById("clear-preferences-btn"),
@@ -95,6 +94,13 @@ function getElements() {
       accountGuest: document.getElementById("account-guest"),
       accountUser: document.getElementById("account-user"),
       accountEmail: document.getElementById("account-email"),
+      accountTrigger: document.getElementById("account-trigger"),
+      guestTopicsBtn: document.getElementById("guest-topics-btn"),
+      accountDialog: document.getElementById("account-dialog"),
+      accountDialogKicker: document.getElementById("account-dialog-kicker"),
+      accountClose: document.getElementById("account-close"),
+      accountDoneBtn: document.getElementById("account-done-btn"),
+      accountSyncNote: document.getElementById("account-sync-note"),
       loginBtn: document.getElementById("login-btn"),
       signupBtn: document.getElementById("signup-btn"),
       logoutBtn: document.getElementById("logout-btn"),
@@ -837,6 +843,8 @@ function updateAccountUI() {
     elements.accountUser.hidden = true;
     elements.accountEmail.textContent = "";
   }
+
+  updatePreferencesStatus();
 }
 
 function setAuthMessage(message, isError) {
@@ -1095,10 +1103,72 @@ function positionAuthDialog() {
   }
 }
 
+function positionAccountDialog() {
+  const elements = getElements();
+  const dialog = elements.accountDialog;
+  const isOpen = dialog.open === true || dialog.hasAttribute("open") === true;
+
+  if (isOpen === true) {
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+    const margin = 12;
+    let width = dialog.offsetWidth;
+    let height = dialog.offsetHeight;
+
+    if (width <= 0) {
+      width = Math.min(392, viewportWidth - margin * 2);
+    }
+    if (height <= 0) {
+      height = 360;
+    }
+
+    let left = Math.max(margin, viewportWidth - width - margin);
+    let top = margin;
+    let arrowX = width - 46;
+    let placeAbove = false;
+    const anchor = appState.accountAnchor;
+
+    if (anchor !== null && anchor !== undefined && typeof anchor.getBoundingClientRect === "function") {
+      const anchorRect = anchor.getBoundingClientRect();
+      const anchorCenter = anchorRect.left + anchorRect.width / 2;
+      left = anchorRect.right - width;
+      left = clampNumber(left, margin, Math.max(margin, viewportWidth - width - margin));
+
+      const belowTop = anchorRect.bottom + 16;
+      const aboveTop = anchorRect.top - height - 16;
+      const maxTop = Math.max(margin, viewportHeight - height - margin);
+      if (belowTop <= maxTop) {
+        top = belowTop;
+      } else if (aboveTop >= margin) {
+        top = aboveTop;
+        placeAbove = true;
+      } else {
+        top = maxTop;
+      }
+
+      arrowX = clampNumber(anchorCenter - left, 26, width - 26);
+    } else {
+      top = Math.max(margin, (viewportHeight - height) / 2);
+    }
+
+    dialog.style.setProperty("--account-left", Math.round(left) + "px");
+    dialog.style.setProperty("--account-top", Math.round(top) + "px");
+    dialog.style.setProperty("--account-arrow-x", Math.round(arrowX) + "px");
+    if (placeAbove === true) {
+      dialog.classList.add("is-above");
+    } else {
+      dialog.classList.remove("is-above");
+    }
+  }
+}
+
 function handleViewportChange() {
   const elements = getElements();
   if (elements.authDialog.open === true) {
     positionAuthDialog();
+  }
+  if (elements.accountDialog.open === true) {
+    positionAccountDialog();
   }
 }
 
@@ -1608,7 +1678,7 @@ function buildWorkCardHtml(work, position) {
   const tagsHtml = renderTags(tags);
   const abstractText = buildAbstractText(work.abstract_inverted_index);
   let previewHtml = "";
-  let titleHoverHtml = "";
+  let hoverText = abstractText;
   const titleAria = escapeHtml(titleText);
   let cardClass = "result-card";
   let saveClass = "card-action";
@@ -1661,12 +1731,15 @@ function buildWorkCardHtml(work, position) {
           '<p class="result-preview-text">' + escapeHtml(abstractText) + "</p>" +
         "</div>" +
       "</div>";
-    titleHoverHtml =
-      '<div class="title-hover-preview" aria-hidden="true">' +
-        '<p class="title-hover-label">Prévia do resumo</p>' +
-        '<p class="title-hover-text">' + escapeHtml(abstractText) + "</p>" +
-      "</div>";
+  } else {
+    hoverText = "Resumo não disponível no OpenAlex para este artigo. Abra o título para acessar o trabalho.";
   }
+
+  const titleHoverHtml =
+    '<div class="title-hover-preview" aria-hidden="true">' +
+      '<p class="title-hover-label">Prévia do resumo</p>' +
+      '<p class="title-hover-text">' + escapeHtml(hoverText) + "</p>" +
+    "</div>";
 
   const workUrl = sanitizeUrl(work.id);
   if (workUrl !== "") {
@@ -2347,7 +2420,11 @@ function renderPreferenceChips() {
 
 function updatePreferencesStatus() {
   const elements = getElements();
-  let text = "Escolha temas para personalizar o feed. Sem escolha, mostramos toda a Ciência da Computação.";
+  let text = "Abra “Temas” no topo para escolher assuntos e personalizar o feed.";
+
+  if (appState.userId !== "") {
+    text = "Nenhum tema escolhido ainda. Abra sua conta para escolher temas.";
+  }
 
   if (appState.preferredSubfields.length > 0) {
     const names = [];
@@ -2425,17 +2502,48 @@ function handleClearPreferences() {
   }
 }
 
-function handlePreferencesToggle() {
+function openAccountDialog(anchor) {
   const elements = getElements();
-  if (elements.preferencesBody.hidden === true) {
-    elements.preferencesBody.hidden = false;
-    elements.preferencesToggle.setAttribute("aria-expanded", "true");
-    elements.preferencesToggle.textContent = "Fechar";
+  appState.accountAnchor = anchor;
+  if (appState.userId !== "") {
+    elements.accountDialogKicker.textContent = "Sua conta";
+    elements.accountSyncNote.textContent = "Sincronizado com sua conta.";
   } else {
-    elements.preferencesBody.hidden = true;
-    elements.preferencesToggle.setAttribute("aria-expanded", "false");
-    elements.preferencesToggle.textContent = "Escolher temas";
+    elements.accountDialogKicker.textContent = "Preferências do feed";
+    elements.accountSyncNote.textContent = "Salvo apenas neste navegador.";
   }
+  renderPreferenceChips();
+  if (typeof elements.accountDialog.showModal === "function") {
+    if (elements.accountDialog.open === false) {
+      elements.accountDialog.showModal();
+    }
+  } else {
+    elements.accountDialog.setAttribute("open", "");
+  }
+  positionAccountDialog();
+}
+
+function closeAccountDialog() {
+  const elements = getElements();
+
+  if (elements.accountDialog.open === true) {
+    elements.accountDialog.close();
+  } else {
+    elements.accountDialog.removeAttribute("open");
+  }
+  appState.accountAnchor = null;
+}
+
+function handleAccountDialogClosed() {
+  appState.accountAnchor = null;
+}
+
+function handleAccountTriggerClick(event) {
+  let anchor = null;
+  if (event !== null && event !== undefined && event.currentTarget !== null && event.currentTarget !== undefined) {
+    anchor = event.currentTarget;
+  }
+  openAccountDialog(anchor);
 }
 
 function updateActiveTabUI() {
@@ -2959,9 +3067,13 @@ function init() {
   elements.resultsList.addEventListener("click", handleResultsListClick);
   elements.statusBanner.addEventListener("click", handleStatusBannerClick);
   elements.loadMoreBtn.addEventListener("click", handleLoadMoreClick);
-  elements.preferencesToggle.addEventListener("click", handlePreferencesToggle);
   elements.preferenceChips.addEventListener("click", handlePreferencesClick);
   elements.clearPreferencesBtn.addEventListener("click", handleClearPreferences);
+  elements.guestTopicsBtn.addEventListener("click", handleAccountTriggerClick);
+  elements.accountTrigger.addEventListener("click", handleAccountTriggerClick);
+  elements.accountClose.addEventListener("click", closeAccountDialog);
+  elements.accountDoneBtn.addEventListener("click", closeAccountDialog);
+  elements.accountDialog.addEventListener("close", handleAccountDialogClosed);
   elements.exportSavedBtn.addEventListener("click", exportSavedWorks);
   elements.importSavedInput.addEventListener("change", handleImportSaved);
   elements.loginBtn.addEventListener("click", handleLoginClick);
