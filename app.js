@@ -46,7 +46,12 @@ const appState = {
   preferredSubfields: [],
   cache: new Map(),
   loadMoreObserver: null,
-  toastTimerId: null
+  toastTimerId: null,
+  userId: "",
+  userEmail: "",
+  authMode: "login",
+  authListenerAttached: false,
+  supabaseClient: null
 };
 
 let cachedElements = null;
@@ -82,6 +87,24 @@ function getElements() {
       feedSentinel: document.getElementById("feed-sentinel"),
       feedEnd: document.getElementById("feed-end"),
       toast: document.getElementById("toast"),
+      accountBar: document.getElementById("account-bar"),
+      accountGuest: document.getElementById("account-guest"),
+      accountUser: document.getElementById("account-user"),
+      accountEmail: document.getElementById("account-email"),
+      loginBtn: document.getElementById("login-btn"),
+      signupBtn: document.getElementById("signup-btn"),
+      logoutBtn: document.getElementById("logout-btn"),
+      authDialog: document.getElementById("auth-dialog"),
+      authForm: document.getElementById("auth-form"),
+      authTitle: document.getElementById("auth-title"),
+      authDescription: document.getElementById("auth-description"),
+      authEmail: document.getElementById("auth-email"),
+      authPassword: document.getElementById("auth-password"),
+      authMessage: document.getElementById("auth-message"),
+      authSubmit: document.getElementById("auth-submit"),
+      authCancel: document.getElementById("auth-cancel"),
+      authSwitchMode: document.getElementById("auth-switch-mode"),
+      authSwitchText: document.getElementById("auth-switch-text"),
       hintChips: document.querySelectorAll(".hint-chip")
     };
   }
@@ -714,6 +737,603 @@ function persistReadIds() {
 
 function persistPreferences() {
   safeStorageSet(STORAGE_KEYS.preferences, JSON.stringify(appState.preferredSubfields));
+}
+
+function buildPreferencesRow(userId, preferredSubfields, activeTab, openAccessOnly, fromYearValue) {
+  let defaultTab = activeTab;
+  let fromYear = null;
+  const subfields = [];
+  const parsedYear = parseFromYear(fromYearValue);
+
+  if (defaultTab === "saved" || FEED_TABS.includes(defaultTab) === false) {
+    defaultTab = "for-you";
+  }
+  if (parsedYear !== "") {
+    fromYear = Number(parsedYear);
+  }
+  if (Array.isArray(preferredSubfields) === true) {
+    let index = 0;
+    while (index < preferredSubfields.length) {
+      const subfieldId = normalizeText(preferredSubfields[index]);
+      if (SUBFIELD_NAMES[subfieldId] !== undefined) {
+        subfields.push(subfieldId);
+      }
+      index = index + 1;
+    }
+  }
+
+  return {
+    user_id: userId,
+    preferred_subfields: subfields,
+    default_tab: defaultTab,
+    open_access_only: openAccessOnly === true,
+    from_year: fromYear,
+    updated_at: new Date().toISOString()
+  };
+}
+
+function initSupabaseClient() {
+  let client = null;
+
+  if (typeof window !== "undefined" && window.supabase !== undefined && window.OPENCC_SUPABASE !== undefined) {
+    const config = window.OPENCC_SUPABASE;
+    if (config !== null && config !== undefined && typeof config.url === "string" && typeof config.anonKey === "string" && config.url !== "" && config.anonKey !== "") {
+      try {
+        client = window.supabase.createClient(config.url, config.anonKey);
+      } catch (error) {
+        client = null;
+      }
+    }
+  }
+
+  return client;
+}
+
+function translateAuthError(message) {
+  let result = normalizeText(message);
+  const text = result.toLowerCase();
+
+  if (text.includes("invalid login credentials") === true) {
+    result = "E-mail ou senha inválidos.";
+  } else if (text.includes("already registered") === true || text.includes("user already exists") === true) {
+    result = "Este e-mail já está cadastrado.";
+  } else if (text.includes("password") === true) {
+    result = "A senha precisa ter pelo menos 6 caracteres.";
+  } else if (text.includes("rate limit") === true || text.includes("too many") === true) {
+    result = "Muitas tentativas. Aguarde um pouco e tente novamente.";
+  } else if (text.includes("email") === true) {
+    result = "E-mail inválido ou não confirmado.";
+  }
+
+  return result;
+}
+
+function updateAccountUI() {
+  const elements = getElements();
+
+  if (appState.supabaseClient !== null) {
+    elements.accountBar.hidden = false;
+  } else {
+    elements.accountBar.hidden = true;
+  }
+
+  if (appState.userId !== "") {
+    elements.accountGuest.hidden = true;
+    elements.accountUser.hidden = false;
+    elements.accountEmail.textContent = appState.userEmail;
+  } else {
+    elements.accountGuest.hidden = false;
+    elements.accountUser.hidden = true;
+    elements.accountEmail.textContent = "";
+  }
+}
+
+function setAuthMessage(message, isError) {
+  const elements = getElements();
+  let className = "auth-message";
+
+  if (message !== "") {
+    if (isError === true) {
+      className = "auth-message is-error";
+    } else {
+      className = "auth-message is-success";
+    }
+  }
+
+  elements.authMessage.textContent = message;
+  elements.authMessage.className = className;
+}
+
+function openAuthDialog(mode) {
+  const elements = getElements();
+  appState.authMode = mode;
+  setAuthMessage("", false);
+  elements.authEmail.value = "";
+  elements.authPassword.value = "";
+
+  if (mode === "signup") {
+    elements.authTitle.textContent = "Criar conta";
+    elements.authDescription.textContent = "Crie uma conta para sincronizar preferências, artigos salvos e lidos entre dispositivos.";
+    elements.authSubmit.textContent = "Criar conta";
+    elements.authPassword.setAttribute("autocomplete", "new-password");
+    elements.authSwitchText.textContent = "Já tem uma conta?";
+    elements.authSwitchMode.textContent = "Entrar";
+  } else {
+    elements.authTitle.textContent = "Entrar";
+    elements.authDescription.textContent = "Acesse sua conta para sincronizar preferências, artigos salvos e lidos.";
+    elements.authSubmit.textContent = "Entrar";
+    elements.authPassword.setAttribute("autocomplete", "current-password");
+    elements.authSwitchText.textContent = "Ainda não tem conta?";
+    elements.authSwitchMode.textContent = "Criar conta";
+  }
+
+  if (typeof elements.authDialog.showModal === "function") {
+    if (elements.authDialog.open === false) {
+      elements.authDialog.showModal();
+    }
+  } else {
+    elements.authDialog.setAttribute("open", "");
+  }
+  elements.authEmail.focus();
+}
+
+function closeAuthDialog() {
+  const elements = getElements();
+
+  if (elements.authDialog.open === true) {
+    elements.authDialog.close();
+  } else {
+    elements.authDialog.removeAttribute("open");
+  }
+}
+
+function applyPreferencesFromRow(row) {
+  const elements = getElements();
+  let subfields = [];
+
+  if (row !== null && row !== undefined) {
+    if (Array.isArray(row.preferred_subfields) === true) {
+      let index = 0;
+      while (index < row.preferred_subfields.length) {
+        const subfieldId = normalizeText(row.preferred_subfields[index]);
+        if (SUBFIELD_NAMES[subfieldId] !== undefined && subfields.includes(subfieldId) === false) {
+          subfields.push(subfieldId);
+        }
+        index = index + 1;
+      }
+    }
+
+    if (row.open_access_only === true) {
+      elements.oaOnlyInput.checked = true;
+    } else {
+      elements.oaOnlyInput.checked = false;
+    }
+
+    if (typeof row.from_year === "number" && Number.isFinite(row.from_year) === true) {
+      elements.fromYearInput.value = String(row.from_year);
+    } else {
+      elements.fromYearInput.value = "";
+    }
+
+    if (row.default_tab === "recent" || row.default_tab === "cited" || row.default_tab === "for-you") {
+      appState.activeTab = row.default_tab;
+    }
+  }
+
+  appState.preferredSubfields = subfields;
+  persistPreferences();
+  renderPreferenceChips();
+  updateActiveTabUI();
+  updateYearError(validateFromYear(elements.fromYearInput.value));
+}
+
+async function syncWithServer() {
+  const client = appState.supabaseClient;
+  const userId = appState.userId;
+
+  if (client !== null && userId !== "") {
+    const preferencesResult = await client
+      .from("user_preferences")
+      .select("*")
+      .eq("user_id", userId)
+      .maybeSingle();
+    const savedResult = await client
+      .from("saved_works")
+      .select("work_id, work_snapshot, saved_at")
+      .eq("user_id", userId)
+      .order("saved_at", { ascending: false });
+    const readResult = await client
+      .from("read_works")
+      .select("work_id")
+      .eq("user_id", userId);
+    let hasError = false;
+
+    if (preferencesResult.error !== null && preferencesResult.error !== undefined) {
+      hasError = true;
+    }
+    if (savedResult.error !== null && savedResult.error !== undefined) {
+      hasError = true;
+    }
+    if (readResult.error !== null && readResult.error !== undefined) {
+      hasError = true;
+    }
+
+    if (hasError === true) {
+      showToast("Não foi possível sincronizar os dados da conta.");
+    } else {
+      const mergedSaved = new Map();
+      const localWorksToUpload = [];
+      let savedRows = [];
+      let index = 0;
+
+      if (Array.isArray(savedResult.data) === true) {
+        savedRows = savedResult.data;
+      }
+      while (index < savedRows.length) {
+        const row = savedRows[index];
+        const workId = normalizeText(row.work_id);
+        const snapshot = row.work_snapshot;
+        if (workId !== "" && snapshot !== null && snapshot !== undefined && typeof snapshot === "object") {
+          if (normalizeText(snapshot.id) === "") {
+            snapshot.id = workId;
+          }
+          mergedSaved.set(workId, snapshot);
+        }
+        index = index + 1;
+      }
+
+      const localEntries = Array.from(appState.savedWorks.entries());
+      index = 0;
+      while (index < localEntries.length) {
+        const workId = localEntries[index][0];
+        const work = localEntries[index][1];
+        if (mergedSaved.has(workId) === false && work !== null && work !== undefined) {
+          mergedSaved.set(workId, work);
+          localWorksToUpload.push({
+            user_id: userId,
+            work_id: workId,
+            work_snapshot: work,
+            saved_at: new Date().toISOString()
+          });
+        }
+        index = index + 1;
+      }
+      appState.savedWorks = mergedSaved;
+      if (localWorksToUpload.length > 0) {
+        const savedUpsert = await client
+          .from("saved_works")
+          .upsert(localWorksToUpload, { onConflict: "user_id,work_id" });
+        if (savedUpsert.error !== null && savedUpsert.error !== undefined) {
+          console.warn("Falha ao enviar artigos salvos locais:", savedUpsert.error.message);
+        }
+      }
+
+      const mergedRead = new Set();
+      const localReadToUpload = [];
+      let readRows = [];
+      if (Array.isArray(readResult.data) === true) {
+        readRows = readResult.data;
+      }
+      index = 0;
+      while (index < readRows.length) {
+        const workId = normalizeText(readRows[index].work_id);
+        if (workId !== "") {
+          mergedRead.add(workId);
+        }
+        index = index + 1;
+      }
+
+      const localReadIds = Array.from(appState.readIds);
+      index = 0;
+      while (index < localReadIds.length) {
+        const workId = normalizeText(localReadIds[index]);
+        if (workId !== "" && mergedRead.has(workId) === false) {
+          mergedRead.add(workId);
+          localReadToUpload.push({
+            user_id: userId,
+            work_id: workId,
+            read_at: new Date().toISOString()
+          });
+        }
+        index = index + 1;
+      }
+      appState.readIds = mergedRead;
+      if (localReadToUpload.length > 0) {
+        const readUpsert = await client
+          .from("read_works")
+          .upsert(localReadToUpload, { onConflict: "user_id,work_id" });
+        if (readUpsert.error !== null && readUpsert.error !== undefined) {
+          console.warn("Falha ao enviar artigos lidos locais:", readUpsert.error.message);
+        }
+      }
+
+      persistSavedWorks();
+      persistReadIds();
+
+      if (preferencesResult.data !== null && preferencesResult.data !== undefined) {
+        applyPreferencesFromRow(preferencesResult.data);
+      } else {
+        const elements = getElements();
+        const payload = buildPreferencesRow(
+          userId,
+          appState.preferredSubfields,
+          appState.activeTab,
+          elements.oaOnlyInput.checked,
+          elements.fromYearInput.value
+        );
+        const preferencesUpsert = await client
+          .from("user_preferences")
+          .upsert(payload, { onConflict: "user_id" });
+        if (preferencesUpsert.error !== null && preferencesUpsert.error !== undefined) {
+          console.warn("Falha ao salvar preferências iniciais:", preferencesUpsert.error.message);
+        }
+      }
+
+      if (appState.activeTab === "saved") {
+        renderSavedFeed();
+      } else {
+        triggerSearchNow();
+      }
+    }
+  }
+}
+
+async function applySession(session) {
+  let userId = "";
+  let email = "";
+
+  if (session !== null && session !== undefined && session.user !== null && session.user !== undefined) {
+    userId = normalizeText(session.user.id);
+    email = normalizeText(session.user.email);
+  }
+
+  if (userId !== "" && userId !== appState.userId) {
+    appState.userId = userId;
+    appState.userEmail = email;
+    updateAccountUI();
+    try {
+      await syncWithServer();
+    } catch (error) {
+      showToast("Não foi possível sincronizar os dados da conta.");
+    }
+  } else if (userId !== "" && userId === appState.userId) {
+    appState.userEmail = email;
+    updateAccountUI();
+  } else if (userId === "" && appState.userId !== "") {
+    appState.userId = "";
+    appState.userEmail = "";
+    updateAccountUI();
+  }
+}
+
+async function initAuth() {
+  appState.supabaseClient = initSupabaseClient();
+  updateAccountUI();
+
+  if (appState.supabaseClient !== null) {
+    try {
+      const sessionResult = await appState.supabaseClient.auth.getSession();
+      let session = null;
+
+      if (sessionResult.data !== null && sessionResult.data !== undefined) {
+        session = sessionResult.data.session;
+      }
+      await applySession(session);
+
+      if (appState.authListenerAttached === false) {
+        appState.authListenerAttached = true;
+        appState.supabaseClient.auth.onAuthStateChange(function (event, newSession) {
+          window.setTimeout(function () {
+            let sessionToApply = newSession;
+            if (event === "SIGNED_OUT") {
+              sessionToApply = null;
+            }
+            applySession(sessionToApply).catch(function () {
+              showToast("Não foi possível atualizar sua sessão.");
+            });
+          }, 0);
+        });
+      }
+    } catch (error) {
+      showToast("Não foi possível carregar sua sessão.");
+    }
+  }
+}
+
+function handleLoginClick() {
+  openAuthDialog("login");
+}
+
+function handleSignupClick() {
+  openAuthDialog("signup");
+}
+
+function handleAuthSwitchMode() {
+  if (appState.authMode === "signup") {
+    openAuthDialog("login");
+  } else {
+    openAuthDialog("signup");
+  }
+}
+
+async function handleAuthSubmit(event) {
+  event.preventDefault();
+  const elements = getElements();
+  const email = normalizeText(elements.authEmail.value).toLowerCase();
+  const password = elements.authPassword.value;
+
+  if (appState.supabaseClient === null) {
+    setAuthMessage("Serviço de conta indisponível no momento.", true);
+  } else if (email === "" || password.length < 6) {
+    setAuthMessage("Informe um e-mail válido e uma senha com pelo menos 6 caracteres.", true);
+  } else {
+    elements.authSubmit.disabled = true;
+    setAuthMessage("", false);
+
+    try {
+      if (appState.authMode === "signup") {
+        const result = await appState.supabaseClient.auth.signUp({
+          email: email,
+          password: password,
+          options: {
+            emailRedirectTo: window.location.origin + window.location.pathname
+          }
+        });
+        if (result.error !== null && result.error !== undefined) {
+          setAuthMessage(translateAuthError(result.error.message), true);
+        } else if (result.data !== null && result.data !== undefined && result.data.session === null) {
+          setAuthMessage("Cadastro criado. Verifique seu e-mail para confirmar a conta.", false);
+        } else {
+          closeAuthDialog();
+          showToast("Conta criada e sessão iniciada.");
+        }
+      } else {
+        const result = await appState.supabaseClient.auth.signInWithPassword({
+          email: email,
+          password: password
+        });
+        if (result.error !== null && result.error !== undefined) {
+          setAuthMessage(translateAuthError(result.error.message), true);
+        } else {
+          closeAuthDialog();
+          showToast("Login realizado.");
+        }
+      }
+    } catch (error) {
+      setAuthMessage("Não foi possível conectar ao serviço de conta. Tente novamente.", true);
+    }
+
+    elements.authSubmit.disabled = false;
+  }
+}
+
+async function handleLogout() {
+  let message = "Você saiu da conta.";
+
+  if (appState.supabaseClient !== null) {
+    try {
+      const result = await appState.supabaseClient.auth.signOut();
+      if (result.error !== null && result.error !== undefined) {
+        message = "Não foi possível sair da conta.";
+      }
+    } catch (error) {
+      message = "Não foi possível sair da conta.";
+    }
+  }
+
+  showToast(message);
+}
+
+async function savePreferencesToServer() {
+  const client = appState.supabaseClient;
+  const userId = appState.userId;
+
+  if (client !== null && userId !== "") {
+    const elements = getElements();
+    const payload = buildPreferencesRow(
+      userId,
+      appState.preferredSubfields,
+      appState.activeTab,
+      elements.oaOnlyInput.checked,
+      elements.fromYearInput.value
+    );
+    const result = await client
+      .from("user_preferences")
+      .upsert(payload, { onConflict: "user_id" });
+    if (result.error !== null && result.error !== undefined) {
+      console.warn("Falha ao salvar preferências:", result.error.message);
+    }
+  }
+}
+
+async function syncSavedWork(workId, work, isSaved) {
+  const client = appState.supabaseClient;
+  const userId = appState.userId;
+
+  if (client !== null && userId !== "" && workId !== "") {
+    if (isSaved === true && work !== null && work !== undefined) {
+      const result = await client
+        .from("saved_works")
+        .upsert({
+          user_id: userId,
+          work_id: workId,
+          work_snapshot: work,
+          saved_at: new Date().toISOString()
+        }, { onConflict: "user_id,work_id" });
+      if (result.error !== null && result.error !== undefined) {
+        console.warn("Falha ao salvar artigo na conta:", result.error.message);
+      }
+    } else {
+      const result = await client
+        .from("saved_works")
+        .delete()
+        .eq("user_id", userId)
+        .eq("work_id", workId);
+      if (result.error !== null && result.error !== undefined) {
+        console.warn("Falha ao remover artigo da conta:", result.error.message);
+      }
+    }
+  }
+}
+
+async function syncReadWork(workId, isRead) {
+  const client = appState.supabaseClient;
+  const userId = appState.userId;
+
+  if (client !== null && userId !== "" && workId !== "") {
+    if (isRead === true) {
+      const result = await client
+        .from("read_works")
+        .upsert({
+          user_id: userId,
+          work_id: workId,
+          read_at: new Date().toISOString()
+        }, { onConflict: "user_id,work_id" });
+      if (result.error !== null && result.error !== undefined) {
+        console.warn("Falha ao marcar artigo como lido na conta:", result.error.message);
+      }
+    } else {
+      const result = await client
+        .from("read_works")
+        .delete()
+        .eq("user_id", userId)
+        .eq("work_id", workId);
+      if (result.error !== null && result.error !== undefined) {
+        console.warn("Falha ao desmarcar artigo como lido na conta:", result.error.message);
+      }
+    }
+  }
+}
+
+async function syncSavedWorksBulk(workIds) {
+  const client = appState.supabaseClient;
+  const userId = appState.userId;
+  const rows = [];
+  let index = 0;
+
+  if (client !== null && userId !== "" && Array.isArray(workIds) === true) {
+    while (index < workIds.length) {
+      const workId = normalizeText(workIds[index]);
+      const work = appState.savedWorks.get(workId);
+      if (workId !== "" && work !== null && work !== undefined) {
+        rows.push({
+          user_id: userId,
+          work_id: workId,
+          work_snapshot: work,
+          saved_at: new Date().toISOString()
+        });
+      }
+      index = index + 1;
+    }
+    if (rows.length > 0) {
+      const result = await client
+        .from("saved_works")
+        .upsert(rows, { onConflict: "user_id,work_id" });
+      if (result.error !== null && result.error !== undefined) {
+        console.warn("Falha ao enviar artigos importados:", result.error.message);
+      }
+    }
+  }
 }
 
 function renderTags(tags) {
@@ -1361,35 +1981,44 @@ function markWorkAsRead(workId) {
     appState.readIds.add(workId);
     persistReadIds();
     updateWorkCardState(workId);
+    syncReadWork(workId, true);
   }
 }
 
 function toggleReadWork(workId) {
+  let isRead = false;
+
   if (workId !== "") {
     if (appState.readIds.has(workId) === true) {
       appState.readIds.delete(workId);
       showToast("Marcado como não lido.");
     } else {
       appState.readIds.add(workId);
+      isRead = true;
       showToast("Marcado como lido.");
     }
     persistReadIds();
     updateWorkCardState(workId);
+    syncReadWork(workId, isRead);
   }
 }
 
 function toggleSavedWork(workId) {
   if (workId !== "") {
     const work = appState.worksById.get(workId) || appState.savedWorks.get(workId) || null;
+    let isSavedNow = false;
+
     if (appState.savedWorks.has(workId) === true) {
       appState.savedWorks.delete(workId);
       showToast("Artigo removido dos salvos.");
     } else if (work !== null) {
       appState.savedWorks.set(workId, work);
       appState.worksById.set(workId, work);
+      isSavedNow = true;
       showToast("Artigo salvo.");
     }
     persistSavedWorks();
+    syncSavedWork(workId, work, isSavedNow);
     if (appState.activeTab === "saved") {
       renderSavedFeed();
     } else {
@@ -1530,6 +2159,7 @@ function togglePreference(subfieldId) {
     persistPreferences();
     updatePreferenceChip(subfieldId);
     updatePreferencesStatus();
+    savePreferencesToServer();
     if (appState.activeTab === "for-you") {
       triggerSearchNow();
     }
@@ -1550,6 +2180,7 @@ function handlePreferencesClick(event) {
 function handleClearPreferences() {
   appState.preferredSubfields = [];
   persistPreferences();
+  savePreferencesToServer();
   renderPreferenceChips();
   if (appState.activeTab === "for-you") {
     triggerSearchNow();
@@ -1606,6 +2237,9 @@ function setActiveTab(tab) {
   if (FEED_TABS.includes(tab) === true && tab !== appState.activeTab) {
     appState.activeTab = tab;
     updateActiveTabUI();
+    if (tab !== "saved") {
+      savePreferencesToServer();
+    }
     triggerSearchNow();
   }
 }
@@ -1679,6 +2313,7 @@ async function handleImportSaved(event) {
       const text = await input.files[0].text();
       const parsed = JSON.parse(text);
       if (Array.isArray(parsed) === true) {
+        const importedIds = [];
         let index = 0;
         while (index < parsed.length) {
           const work = parsed[index];
@@ -1689,11 +2324,13 @@ async function handleImportSaved(event) {
           if (workId !== "") {
             appState.savedWorks.set(workId, work);
             appState.worksById.set(workId, work);
+            importedIds.push(workId);
             imported = imported + 1;
           }
           index = index + 1;
         }
         persistSavedWorks();
+        syncSavedWorksBulk(importedIds);
         if (appState.activeTab === "saved") {
           renderSavedFeed();
         }
@@ -1872,6 +2509,7 @@ function handleClear() {
   elements.fromYearInput.value = "";
   elements.oaOnlyInput.checked = false;
   updateYearError(validateFromYear(""));
+  savePreferencesToServer();
   triggerSearchNow();
 }
 
@@ -1885,6 +2523,7 @@ function handleQueryInput() {
 }
 
 function handleFilterChange() {
+  savePreferencesToServer();
   if (appState.activeTab === "saved") {
     setActiveTab("for-you");
   } else {
@@ -1906,8 +2545,10 @@ function handleYearChange() {
   const validation = validateYearInput();
 
   if (appState.activeTab === "saved") {
+    savePreferencesToServer();
     setActiveTab("for-you");
   } else if (validation.isValid === true) {
+    savePreferencesToServer();
     triggerSearchNow();
   } else {
     cancelScheduledSearch();
@@ -2085,11 +2726,18 @@ function init() {
   elements.clearPreferencesBtn.addEventListener("click", handleClearPreferences);
   elements.exportSavedBtn.addEventListener("click", exportSavedWorks);
   elements.importSavedInput.addEventListener("change", handleImportSaved);
+  elements.loginBtn.addEventListener("click", handleLoginClick);
+  elements.signupBtn.addEventListener("click", handleSignupClick);
+  elements.logoutBtn.addEventListener("click", handleLogout);
+  elements.authForm.addEventListener("submit", handleAuthSubmit);
+  elements.authCancel.addEventListener("click", closeAuthDialog);
+  elements.authSwitchMode.addEventListener("click", handleAuthSwitchMode);
 
   bindHintChips();
   bindFeedTabs();
   createLoadMoreObserver();
   performSearch();
+  initAuth();
 }
 
 if (typeof document !== "undefined") {
@@ -2116,6 +2764,8 @@ if (typeof module !== "undefined" && module.exports) {
     workMatchesPreferences,
     scoreWork,
     sortWorksForYou,
+    buildPreferencesRow,
+    translateAuthError,
     renderTags
   };
 }

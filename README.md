@@ -9,7 +9,8 @@ OpenCC é um site minimalista para explorar artigos científicos de **Ciência d
 - Organiza o conteúdo em um feed dinâmico com abas **Para você**, **Recentes**, **Mais citados** e **Salvos**.
 - Carrega mais artigos por **cursor + scroll infinito**, com botão acessível “Carregar mais artigos” como alternativa.
 - Permite escolher **temas preferidos**, que filtram e ranqueiam localmente o feed “Para você”.
-- Salva artigos e marca artigos como lidos no próprio navegador (`localStorage`), com ações de compartilhar, exportar e importar a biblioteca em JSON.
+- Salva artigos e marca artigos como lidos, com ações de compartilhar, exportar e importar a biblioteca em JSON.
+- Permite criar conta (e-mail e senha) para **sincronizar preferências, artigos salvos e lidos** entre dispositivos via Supabase, mantendo `localStorage` como fallback para quem não está logado.
 - Permite filtrar por ano inicial (validado entre 1900 e o ano atual) e por acesso aberto.
 - Exibe metadados úteis: autores, veículo, ano, contagem de citações, tópicos e links (DOI/OpenAlex/acesso aberto).
 - Mostra uma **prévia do artigo** com o resumo científico quando disponível no OpenAlex.
@@ -52,12 +53,28 @@ node --test tests
 .
 ├── index.html          # Estrutura da página
 ├── styles.css          # Estilos (layout minimalista e responsivo)
-├── app.js              # Integração com o OpenAlex, estado e renderização
+├── app.js              # Integração com OpenAlex/Supabase, estado e renderização
+├── supabase-config.js  # URL e chave publishable pública do Supabase
+├── supabase/
+│   └── migrations/
+│       └── 20261218000000_init.sql  # Tabelas, índices, trigger e políticas RLS
 ├── tests/
 │   └── app.test.js     # Testes unitários com node:test
 ├── package.json        # Script de testes (sem dependências de runtime)
 └── README.md
 ```
+
+## Contas e sincronização (Supabase)
+
+O projeto usa o Supabase para autenticação e banco Postgres, sem backend próprio:
+
+- **Auth**: cadastro/login por e-mail e senha, sessão persistida pelo `@supabase/supabase-js` via CDN.
+- **Tabelas**: `user_preferences`, `saved_works` e `read_works`, todas com **Row Level Security** (`auth.uid() = user_id`) e acesso revogado para `anon`.
+- **Sincronização**: ao entrar, o frontend mescla os dados locais com os da conta e envia o que faltar; alterações posteriores de preferências, salvos e lidos são gravadas no Supabase.
+- **Fallback local**: sem login (ou se o SDK não carregar), preferências, salvos e lidos continuam funcionando em `localStorage`.
+- **Configuração pública**: `supabase-config.js` contém apenas a URL do projeto e a chave `publishable`/`anon`, que são próprias para o frontend. Nunca coloque a `service_role` ou a senha do banco no repositório.
+
+> Se a senha do banco ou uma chave secreta for exposta, faça o reset no dashboard do Supabase e revise as políticas RLS.
 
 ## Melhorias implementadas
 
@@ -66,8 +83,8 @@ node --test tests
 - **Abas de feed**: `Para você` (personalizado), `Recentes` (data de publicação), `Mais citados` (citações) e `Salvos` (biblioteca local).
 - **Cursor + scroll infinito**: em vez de paginação numerada, o feed usa `cursor` do OpenAlex, acumulando resultados e evitando o limite de 10.000 itens da paginação por página. O `IntersectionObserver` dispara novas páginas automaticamente e o botão “Carregar mais artigos” funciona como fallback acessível.
 - **Ranking local do “Para você”**: combina afinidade com temas preferidos, recência, citações (escala logarítmica), acesso aberto e desempate por citações.
-- **Temas preferidos**: chips de subtemas de Ciência da Computação persistidos em `localStorage`; quando há preferências e nenhuma categoria manual selecionada, a consulta usa os subcampos escolhidos com OR.
-- **Salvar e lido**: botões nos cards com atualização otimista, estado visual e persistência local; abrir links ou expandir a prévia marca o artigo como lido.
+- **Temas preferidos**: chips de subtemas de Ciência da Computação persistidos em `localStorage` e sincronizados na conta; quando há preferências e nenhuma categoria manual selecionada, a consulta usa os subcampos escolhidos com OR.
+- **Salvar e lido**: botões nos cards com atualização otimista, estado visual e persistência local + Supabase; abrir links ou expandir a prévia marca o artigo como lido.
 - **Compartilhar**: usa a Web Share API quando disponível e cai para cópia do link na área de transferência.
 - **Exportar/importar biblioteca**: os artigos salvos podem ser baixados e reimportados como JSON.
 - **Retry preservando o feed**: erro ao carregar “mais” itens mantém os cards já exibidos e oferece nova tentativa sem perder a posição.
@@ -75,14 +92,12 @@ node --test tests
 ### Robustez e correção de estado
 
 - **Cancelamento de requisições concorrentes e timeout**: cada busca cancela a requisição anterior e usa `AbortController` com timeout de 15 s, evitando skeleton infinito e desperdício de requisições.
-- **Correção do debounce na paginação**: o timer pendente é cancelado ao trocar de página, impedindo que uma busca digitada volte para a página 1 depois de paginar.
 - **Validação real do ano**: o campo `A partir de` aceita apenas inteiro de 4 dígitos entre 1900 e o ano atual, mostra mensagem de erro acessível e não dispara consultas com valores parciais. O `max` do input é atualizado dinamicamente.
 - **Correção do selo/link de acesso aberto**: o link “Ler acesso aberto” só aparece quando o artigo é realmente aberto; `best_oa_location` é usado apenas como fallback para artigos abertos.
-- **Ordenação preservada**: digitar ou limpar a busca altera a ordenação padrão somente se o usuário ainda não tiver escolhido uma ordenação manualmente.
-- **Paginação após erro**: o estado volta para a página 1 de forma consistente e o erro oferece “Tentar novamente”.
-- **Paginação limitada**: a navegação respeita o limite de 10.000 resultados da paginação por `page` do OpenAlex e evita páginas fora desse intervalo.
+- **Retry sem perder o feed**: erro ao buscar uma nova consulta oferece “Tentar novamente”; erro ao carregar mais mantém os cards já exibidos.
 - **Cache de respostas**: respostas são cacheadas em memória por URL (limite de 30 entradas), reduzindo chamadas repetidas ao voltar para filtros/páginas já consultados.
 - **URLs externas validadas**: links vindos da API só são usados se forem `http:` ou `https:`.
+- **Sincronização tolerante a falhas**: erros de sessão ou sincronização mostram aviso e mantêm os dados locais sem travar o feed.
 
 ### Experiência de uso
 
@@ -125,11 +140,36 @@ Os dados são consultados diretamente da API do OpenAlex:
 
 O projeto usa o campo de Ciência da Computação (`primary_topic.field.id:17`) como base e permite refinar por subcampos (subfields) do próprio OpenAlex.
 
+## Deploy no Vercel
+
+O projeto é um site estático puro (sem build e sem dependências de runtime). Para publicar:
+
+1. Importe o repositório no Vercel.
+2. Framework preset: **Other**.
+3. Build command: vazio (ou `echo "sem build"`).
+4. Output directory: `.` (raiz do projeto).
+
+### Variáveis de ambiente
+
+**Nenhuma é obrigatória.** A URL e a chave publishable do Supabase já estão em `supabase-config.js`, e essa chave é pública por design. Não adicione `SUPABASE_SERVICE_ROLE_KEY`, senha do banco ou `service_role` no frontend nem em variáveis expostas.
+
+Se quiser usar outra instância do Supabase, basta editar `supabase-config.js` antes do deploy.
+
+### Configuração do Supabase Auth para produção
+
+No dashboard do Supabase, em **Authentication → URL Configuration**:
+
+- **Site URL**: `https://<seu-projeto>.vercel.app`
+- **Redirect URLs**: adicione `https://<seu-projeto>.vercel.app/**` (e `http://localhost:8000/**` para desenvolvimento local).
+
+Isso é necessário porque o cadastro usa confirmação por e-mail e o link enviado redireciona de volta para o site.
+
 ## Observações e limitações
 
 - O OpenAlex possui limites de uso para requisições sem chave de API. Para uso mais intenso, consulte: https://openalex.org/settings/api
-- Este projeto não possui backend; toda a consulta, o feed, os salvos e os temas preferidos ficam no navegador.
+- Não há backend próprio: o frontend consulta o OpenAlex diretamente e usa o Supabase (Auth + PostgREST com RLS) para contas. Por isso a chave publishable fica no frontend; a segurança dos dados depende das políticas RLS.
 - O feed usa paginação por cursor do OpenAlex; o botão/scroll infinito carrega os próximos lotes até o fim dos resultados.
 - A sincronização com a URL usa `replaceState`, priorizando links compartilháveis e recarregamento; não cria uma entrada de histórico para cada busca.
-- Salvos, lidos e temas preferidos usam `localStorage`: ficam restritos ao dispositivo/navegador e são exportáveis/importáveis em JSON (salvos).
+- Salvos, lidos e temas preferidos usam `localStorage` como cópia/fallback local e são sincronizados na conta quando há login.
+- Novas contas exigem confirmação de e-mail por padrão no Supabase; o usuário só terá sessão após clicar no link de confirmação (a menos que a confirmação automática seja habilitada no dashboard).
 - As fontes IBM Plex ainda são carregadas do Google Fonts.

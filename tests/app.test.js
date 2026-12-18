@@ -216,3 +216,32 @@ test("sortWorksForYou prioriza afinidade com temas preferidos", function () {
   assert.equal(sorted[0].id, "w2");
 });
 
+test("buildPreferencesRow monta payload válido para user_preferences", function () {
+  const row = core.buildPreferencesRow(
+    "user-123",
+    ["1702", "invalido", "1712"],
+    "recent",
+    true,
+    "2020"
+  );
+  assert.equal(row.user_id, "user-123");
+  assert.deepEqual(row.preferred_subfields, ["1702", "1712"]);
+  assert.equal(row.default_tab, "recent");
+  assert.equal(row.open_access_only, true);
+  assert.equal(row.from_year, 2020);
+  assert.equal(typeof row.updated_at, "string");
+});
+
+test("buildPreferencesRow normaliza aba saved e ano inválido", function () {
+  const row = core.buildPreferencesRow("user-123", [], "saved", false, "");
+  assert.equal(row.default_tab, "for-you");
+  assert.equal(row.from_year, null);
+  assert.equal(row.open_access_only, false);
+});
+
+test("translateAuthError traduz erros comuns do Supabase", function () {
+  assert.equal(core.translateAuthError("Invalid login credentials"), "E-mail ou senha inválidos.");
+  assert.equal(core.translateAuthError("User already registered"), "Este e-mail já está cadastrado.");
+  assert.equal(core.translateAuthError("Password should be at least 6 characters"), "A senha precisa ter pelo menos 6 caracteres.");
+});
+

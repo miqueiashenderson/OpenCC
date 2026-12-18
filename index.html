@@ -26,10 +26,22 @@
           <p class="brand-tag">Pesquisa em Ciência da Computação</p>
         </div>
       </div>
-      <p class="brand-note">
-        Explore artigos de Computação por subtema e palavras-chave.
-        Dados do <a href="https://openalex.org" target="_blank" rel="noopener noreferrer">OpenAlex</a>.
-      </p>
+      <div class="header-side">
+        <p class="brand-note">
+          Explore artigos de Computação por subtema e palavras-chave.
+          Dados do <a href="https://openalex.org" target="_blank" rel="noopener noreferrer">OpenAlex</a>.
+        </p>
+        <div class="account-bar" id="account-bar" hidden>
+          <div class="account-guest" id="account-guest">
+            <button type="button" class="btn-tool" id="login-btn">Entrar</button>
+            <button type="button" class="btn-tool" id="signup-btn">Criar conta</button>
+          </div>
+          <div class="account-user" id="account-user" hidden>
+            <span class="account-email" id="account-email"></span>
+            <button type="button" class="btn-tool" id="logout-btn">Sair</button>
+          </div>
+        </div>
+      </div>
     </header>
 
     <main>
@@ -172,6 +184,37 @@
 
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+  <dialog class="auth-dialog" id="auth-dialog" aria-labelledby="auth-title">
+    <form class="auth-form" id="auth-form" novalidate>
+      <div class="auth-head">
+        <div>
+          <p class="section-kicker">OpenCC</p>
+          <h2 class="auth-title" id="auth-title">Entrar</h2>
+        </div>
+        <button type="button" class="auth-close" id="auth-cancel" aria-label="Fechar diálogo">×</button>
+      </div>
+      <p class="auth-description" id="auth-description">Acesse sua conta para sincronizar preferências, artigos salvos e lidos.</p>
+      <label class="field" for="auth-email">
+        <span class="field-label">E-mail</span>
+        <input id="auth-email" class="input" type="email" name="email" autocomplete="email" required>
+      </label>
+      <label class="field" for="auth-password">
+        <span class="field-label">Senha</span>
+        <input id="auth-password" class="input" type="password" name="password" autocomplete="current-password" minlength="6" required>
+      </label>
+      <p class="auth-message" id="auth-message" role="status" aria-live="polite"></p>
+      <div class="auth-actions">
+        <button type="submit" class="btn-primary" id="auth-submit">Entrar</button>
+      </div>
+      <p class="auth-switch">
+        <span id="auth-switch-text">Ainda não tem conta?</span>
+        <button type="button" class="hint-chip" id="auth-switch-mode">Criar conta</button>
+      </p>
+    </form>
+  </dialog>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase-config.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
