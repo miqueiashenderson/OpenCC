@@ -45,7 +45,7 @@ const ARXIV_CATEGORY_SUBFIELDS = {
   "cs.SE": "1712"
 };
 
-const FEED_TABS = ["for-you", "recent", "saved"];
+const FEED_TABS = ["for-you", "recent", "embargo", "saved"];
 
 const STORAGE_KEYS = {
   saved: "opencsarticles.saved.works.v1",
@@ -142,6 +142,7 @@ function getElements() {
       searchBtn: document.getElementById("search-btn"),
       clearBtn: document.getElementById("clear-btn"),
       feedTabs: document.querySelectorAll(".feed-tab"),
+      embargoTab: document.querySelector('[data-feed-tab="embargo"]'),
       authorFilterBar: document.getElementById("author-filter-bar"),
       authorFilterName: document.getElementById("author-filter-name"),
       clearAuthorFilterBtn: document.getElementById("clear-author-filter-btn"),
@@ -2955,8 +2956,8 @@ function updateTitle() {
     title = SUBFIELD_NAMES[subfield];
   } else if (appState.activeTab === "recent") {
     title = "Publicações recentes";
-  } else {
-    title = "Para você";
+  } else if (appState.activeTab === "embargo") {
+    title = "Em embargo";
   }
 
   elements.resultsTitle.textContent = title;
@@ -4282,6 +4283,10 @@ async function requestFeedPage(cursorValue, pageValue, append) {
 
         if (formState.tab === "recent") {
           works = filterPublishedWorks(works);
+        } else if (formState.tab === "embargo") {
+          works = works.filter(function (work) {
+            return getWorkPublicationState(work) === "embargo";
+          });
         }
 
         const meta = { count: getMergedTotal() };
