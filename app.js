@@ -1454,6 +1454,29 @@ function handleAuthDialogCancel(event) {
   closeAuthDialog();
 }
 
+function isOutsideDialog(dialog, event) {
+  let outside = false;
+
+  if (event.target === dialog) {
+    const rect = dialog.getBoundingClientRect();
+    outside = event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
+  }
+
+  return outside;
+}
+
+function handleAuthDialogClick(event) {
+  if (isOutsideDialog(event.currentTarget, event) === true) {
+    closeAuthDialog();
+  }
+}
+
+function handleAccountDialogClick(event) {
+  if (isOutsideDialog(event.currentTarget, event) === true) {
+    closeAccountDialog();
+  }
+}
+
 async function handleAuthSubmit(event) {
   event.preventDefault();
   const elements = getElements();
@@ -3074,6 +3097,7 @@ function init() {
   elements.accountClose.addEventListener("click", closeAccountDialog);
   elements.accountDoneBtn.addEventListener("click", closeAccountDialog);
   elements.accountDialog.addEventListener("close", handleAccountDialogClosed);
+  elements.accountDialog.addEventListener("click", handleAccountDialogClick);
   elements.exportSavedBtn.addEventListener("click", exportSavedWorks);
   elements.importSavedInput.addEventListener("change", handleImportSaved);
   elements.loginBtn.addEventListener("click", handleLoginClick);
@@ -3081,6 +3105,7 @@ function init() {
   elements.logoutBtn.addEventListener("click", handleLogout);
   elements.authForm.addEventListener("submit", handleAuthSubmit);
   elements.authDialog.addEventListener("cancel", handleAuthDialogCancel);
+  elements.authDialog.addEventListener("click", handleAuthDialogClick);
   elements.authCancel.addEventListener("click", closeAuthDialog);
   elements.authSwitchMode.addEventListener("click", handleAuthSwitchMode);
   elements.authTopicChips.addEventListener("click", handleAuthTopicClick);
