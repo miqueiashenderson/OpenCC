@@ -3,22 +3,18 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="OpenCC — explore artigos científicos de Ciência da Computação por subtema e palavras-chave usando OpenAlex.">
+  <meta name="description" content="OpenCSArticles — explore artigos científicos de Ciência da Computação por subtema e palavras-chave usando OpenAlex.">
   <meta name="theme-color" id="theme-color" content="#f4f2ec">
-  <title>OpenCC — Pesquisa em Ciência da Computação</title>
+  <title>OpenCSArticles — Pesquisa em Ciência da Computação</title>
   <script>
     (function () {
       var theme = "light";
-      var savedTheme = null;
       try {
-        savedTheme = window.localStorage.getItem("opencc.theme.v1");
+        if (window.localStorage.getItem("opencsarticles.theme.v1") === "dark") {
+          theme = "dark";
+        }
       } catch (error) {
-        savedTheme = null;
-      }
-      if (savedTheme === "dark" || savedTheme === "light") {
-        theme = savedTheme;
-      } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
-        theme = "dark";
+        theme = "light";
       }
       document.documentElement.setAttribute("data-theme", theme);
     })();
@@ -37,7 +33,7 @@
     <header class="site-header">
       <div class="brand">
         <div class="brand-text">
-          <p class="brand-name"><span class="brand-open">Open</span><span class="brand-cc">CC</span></p>
+          <p class="brand-name"><span class="brand-open">Open</span><span class="brand-cs">CSArticles</span></p>
           <p class="brand-tag">Pesquisa em Ciência da Computação</p>
         </div>
       </div>
@@ -201,7 +197,7 @@
 
     <footer class="site-footer">
       <p>
-        <span class="footer-brand">OpenCC</span>
+        <span class="footer-brand">OpenCSArticles</span>
         <span class="footer-sep" aria-hidden="true">/</span>
         Dados abertos via <a href="https://openalex.org" target="_blank" rel="noopener noreferrer">OpenAlex</a>
       </p>
@@ -241,7 +237,7 @@
     <form class="auth-form" id="auth-form" novalidate>
       <div class="auth-head">
         <div>
-          <p class="section-kicker">OpenCC · Conta</p>
+          <p class="section-kicker">OpenCSArticles · Conta</p>
           <h2 class="auth-title" id="auth-title">Entrar</h2>
         </div>
         <button type="button" class="auth-close" id="auth-cancel" aria-label="Fechar diálogo">×</button>
@@ -277,6 +273,7 @@
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase-config.js"></script>
+  <script src="openalex-config.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

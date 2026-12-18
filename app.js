@@ -11,10 +11,10 @@ const OPENALEX_MAILTO = "";
 const FEED_TABS = ["for-you", "recent", "cited", "saved"];
 
 const STORAGE_KEYS = {
-  saved: "opencc.saved.works.v1",
-  read: "opencc.read.ids.v1",
-  preferences: "opencc.preferences.v1",
-  theme: "opencc.theme.v1"
+  saved: "opencsarticles.saved.works.v1",
+  read: "opencsarticles.read.ids.v1",
+  preferences: "opencsarticles.preferences.v1",
+  theme: "opencsarticles.theme.v1"
 };
 
 const THEME_COLORS = {
@@ -44,6 +44,7 @@ const appState = {
   isLoading: false,
   hasCompletedSearch: false,
   nextCursor: "",
+  nextPage: 0,
   pendingRetry: "",
   feedWorks: [],
   worksById: new Map(),
@@ -249,17 +250,23 @@ function getSortForTab(tab, query) {
   return result;
 }
 
-function readFormState(cursorValue) {
+function readFormState(cursorValue, pageValue) {
   const elements = getElements();
   const yearValidation = validateFromYear(elements.fromYearInput.value);
   const query = normalizeText(elements.queryInput.value);
+  let page = 1;
+
+  if (typeof pageValue === "number" && pageValue > 0) {
+    page = pageValue;
+  }
+
   const state = {
     query: query,
     subfield: elements.subfieldSelect.value,
     sort: getSortForTab(appState.activeTab, query),
     fromYear: yearValidation.year,
     oaOnly: elements.oaOnlyInput.checked,
-    page: 1,
+    page: page,
     cursor: cursorValue,
     tab: appState.activeTab,
     preferredSubfields: []
@@ -272,11 +279,46 @@ function readFormState(cursorValue) {
   return state;
 }
 
-function buildApiUrl(formState) {
+function getOpenAlexConfig() {
+  let apiKey = "";
+  let mailto = OPENALEX_MAILTO;
+
+  if (typeof window !== "undefined" && window.OPENCSARTICLES_OPENALEX !== undefined && window.OPENCSARTICLES_OPENALEX !== null) {
+    if (typeof window.OPENCSARTICLES_OPENALEX.apiKey === "string") {
+      apiKey = window.OPENCSARTICLES_OPENALEX.apiKey.trim();
+    }
+    if (typeof window.OPENCSARTICLES_OPENALEX.mailto === "string" && window.OPENCSARTICLES_OPENALEX.mailto.trim() !== "") {
+      mailto = window.OPENCSARTICLES_OPENALEX.mailto.trim();
+    }
+  }
+
+  return {
+    apiKey: apiKey,
+    mailto: mailto
+  };
+}
+
+function hasOpenAlexApiKey() {
+  const config = getOpenAlexConfig();
+  let hasKey = false;
+
+  if (config.apiKey !== "") {
+    hasKey = true;
+  }
+
+  return hasKey;
+}
+
+function buildApiUrl(formState, openAlexConfig) {
   const params = new URLSearchParams();
   const filters = [];
   let sortValue = formState.sort;
   let url = "";
+  let config = openAlexConfig;
+
+  if (config === undefined || config === null) {
+    config = getOpenAlexConfig();
+  }
 
   if (formState.subfield !== "") {
     filters.push("primary_topic.subfield.id:subfields/" + formState.subfield);
@@ -340,12 +382,27 @@ function buildApiUrl(formState) {
     "abstract_inverted_index"
   ].join(","));
 
-  if (OPENALEX_MAILTO !== "") {
-    params.set("mailto", OPENALEX_MAILTO);
+  if (config.mailto !== "") {
+    params.set("mailto", config.mailto);
+  }
+
+  if (config.apiKey !== "") {
+    params.set("api_key", config.apiKey);
   }
 
   url = API_BASE + "?" + params.toString();
   return url;
+}
+
+function getNextPage(currentPage, totalCount, worksCount) {
+  let nextPage = 0;
+  const limit = Math.min(totalCount, MAX_PAGINATION_RESULTS);
+
+  if (currentPage > 0 && worksCount > 0 && currentPage * PER_PAGE < limit) {
+    nextPage = currentPage + 1;
+  }
+
+  return nextPage;
 }
 
 function getWorkLink(work) {
@@ -698,16 +755,6 @@ function normalizeTheme(value) {
   return theme;
 }
 
-function getSystemTheme() {
-  let theme = "light";
-
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-color-scheme: dark)").matches === true) {
-    theme = "dark";
-  }
-
-  return theme;
-}
-
 function getStoredTheme() {
   let theme = "";
   const storedTheme = safeStorageGet(STORAGE_KEYS.theme);
@@ -723,7 +770,7 @@ function resolveInitialTheme() {
   let theme = getStoredTheme();
 
   if (theme === "") {
-    theme = getSystemTheme();
+    theme = "light";
   }
 
   return theme;
@@ -783,18 +830,6 @@ function handleThemeToggle() {
   safeStorageSet(STORAGE_KEYS.theme, nextTheme);
   applyTheme(nextTheme);
   showToast(message);
-}
-
-function handleSystemThemeChange(event) {
-  if (getStoredTheme() === "" && event !== null && event !== undefined) {
-    let theme = "light";
-
-    if (event.matches === true) {
-      theme = "dark";
-    }
-
-    applyTheme(theme);
-  }
 }
 
 function loadLocalState() {
@@ -909,8 +944,8 @@ function buildPreferencesRow(userId, preferredSubfields, activeTab, openAccessOn
 function initSupabaseClient() {
   let client = null;
 
-  if (typeof window !== "undefined" && window.supabase !== undefined && window.OPENCC_SUPABASE !== undefined) {
-    const config = window.OPENCC_SUPABASE;
+  if (typeof window !== "undefined" && window.supabase !== undefined && window.OPENCSARTICLES_SUPABASE !== undefined) {
+    const config = window.OPENCSARTICLES_SUPABASE;
     if (config !== null && config !== undefined && typeof config.url === "string" && typeof config.anonKey === "string" && config.url !== "" && config.anonKey !== "") {
       try {
         client = window.supabase.createClient(config.url, config.anonKey);
@@ -2077,14 +2112,26 @@ function updateSavedMeta() {
   elements.resultsMeta.textContent = text;
 }
 
+function hasMoreResults() {
+  let hasMore = false;
+
+  if (appState.nextCursor !== "" && appState.nextCursor !== null && appState.nextCursor !== undefined) {
+    hasMore = true;
+  } else if (appState.nextPage > 0) {
+    hasMore = true;
+  }
+
+  return hasMore;
+}
+
 function updateLoadMoreState() {
   const elements = getElements();
   const isSavedTab = appState.activeTab === "saved";
   const hasWorks = appState.feedWorks.length > 0;
-  const hasCursor = appState.nextCursor !== "" && appState.nextCursor !== null && appState.nextCursor !== undefined;
+  const hasMore = hasMoreResults();
   let showBar = false;
 
-  if (isSavedTab === false && hasWorks === true && (hasCursor === true || appState.isLoading === true)) {
+  if (isSavedTab === false && hasWorks === true && (hasMore === true || appState.isLoading === true)) {
     showBar = true;
   }
 
@@ -2100,7 +2147,7 @@ function updateLoadMoreState() {
     }
   } else {
     elements.loadMoreBar.hidden = true;
-    if (isSavedTab === false && hasWorks === true && hasCursor === false && appState.isLoading === false && appState.pendingRetry === "") {
+    if (isSavedTab === false && hasWorks === true && hasMore === false && appState.isLoading === false && appState.pendingRetry === "") {
       elements.feedEnd.hidden = false;
     } else {
       elements.feedEnd.hidden = true;
@@ -2116,7 +2163,7 @@ function observeLoadMore() {
   if (observer !== null) {
     observer.disconnect();
     let canObserve = false;
-    if (appState.activeTab !== "saved" && appState.feedWorks.length > 0 && appState.nextCursor !== "" && appState.isLoading === false && appState.pendingRetry === "") {
+    if (appState.activeTab !== "saved" && appState.feedWorks.length > 0 && hasMoreResults() === true && appState.isLoading === false && appState.pendingRetry === "") {
       canObserve = true;
     }
     if (canObserve === true) {
@@ -2212,9 +2259,38 @@ async function fetchWorks(url, signal) {
           aborted: false
         };
       } else {
+        let responseBody = null;
+        let errorMessage = "";
+        let reason = "";
         let message = "Não foi possível carregar os resultados (HTTP " + String(response.status) + ").";
+
+        try {
+          responseBody = await response.json();
+        } catch (error) {
+          responseBody = null;
+        }
+
+        if (responseBody !== null && responseBody !== undefined && typeof responseBody === "object") {
+          if (typeof responseBody.message === "string") {
+            errorMessage = responseBody.message;
+          }
+          if (typeof responseBody.reason === "string") {
+            reason = responseBody.reason;
+          }
+        }
+
         if (response.status === 429) {
-          message = "Muitas requisições ao OpenAlex no momento. Aguarde um pouco e tente novamente.";
+          if (reason === "daily_budget" || errorMessage.toLowerCase().includes("daily budget") === true) {
+            message = "O limite diário gratuito do OpenAlex foi atingido. Aguarde a renovação do limite ou configure uma chave de API.";
+          } else {
+            message = "Muitas requisições ao OpenAlex no momento. Aguarde um pouco e tente novamente.";
+          }
+        } else if (response.status === 401) {
+          if (hasOpenAlexApiKey() === true) {
+            message = "A chave de API do OpenAlex foi recusada (HTTP 401). Revise a configuração em openalex-config.js.";
+          } else {
+            message = "O OpenAlex exigiu uma chave de API para esta consulta (HTTP 401). Atualize a página e tente novamente.";
+          }
         } else if (response.status >= 500) {
           message = "O OpenAlex está instável no momento (HTTP " + String(response.status) + "). Tente novamente em instantes.";
         } else if (response.status === 400) {
@@ -2748,7 +2824,7 @@ function handleTabClick(event) {
 
 function renderSavedFeed() {
   const elements = getElements();
-  const formState = readFormState("");
+  const formState = readFormState(null, 1);
   const works = Array.from(appState.savedWorks.values());
 
   if (appState.activeController !== null) {
@@ -2757,6 +2833,7 @@ function renderSavedFeed() {
   }
   appState.isLoading = false;
   appState.nextCursor = "";
+  appState.nextPage = 0;
   appState.pendingRetry = "";
   appState.feedWorks = works;
   elements.searchBtn.disabled = false;
@@ -2782,7 +2859,7 @@ function exportSavedWorks() {
   const link = document.createElement("a");
 
   link.href = url;
-  link.download = "opencc-salvos.json";
+  link.download = "opencsarticles-salvos.json";
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
@@ -2832,15 +2909,16 @@ async function handleImportSaved(event) {
   input.value = "";
 }
 
-async function requestFeedPage(cursorValue, append) {
+async function requestFeedPage(cursorValue, pageValue, append) {
   const elements = getElements();
   const yearValidation = validateYearInput();
 
   if (yearValidation.isValid === true) {
     const requestId = appState.lastRequestId + 1;
-    const formState = readFormState(cursorValue);
+    const formState = readFormState(cursorValue, pageValue);
     const url = buildApiUrl(formState);
     const appendMode = append === true;
+    const cursorMode = cursorValue !== null && cursorValue !== undefined;
     let shouldApply = false;
 
     if (appState.activeController !== null) {
@@ -2889,6 +2967,8 @@ async function requestFeedPage(cursorValue, append) {
         let works = [];
         let meta = { count: 0 };
         let nextCursor = "";
+        let nextPage = 0;
+        let totalCount = 0;
 
         if (data !== null && data !== undefined) {
           if (Array.isArray(data.results) === true) {
@@ -2896,12 +2976,21 @@ async function requestFeedPage(cursorValue, append) {
           }
           if (data.meta !== null && data.meta !== undefined) {
             meta = data.meta;
-            if (meta.next_cursor !== null && meta.next_cursor !== undefined) {
+            if (typeof meta.count === "number") {
+              totalCount = meta.count;
+            }
+            if (cursorMode === true && meta.next_cursor !== null && meta.next_cursor !== undefined) {
               nextCursor = String(meta.next_cursor);
             }
           }
         }
+
+        if (cursorMode === false) {
+          nextPage = getNextPage(formState.page, totalCount, works.length);
+        }
+
         appState.nextCursor = nextCursor;
+        appState.nextPage = nextPage;
 
         if (appState.activeTab === "for-you" && formState.query === "") {
           works = sortWorksForYou(works, appState.preferredSubfields);
@@ -2934,6 +3023,7 @@ async function requestFeedPage(cursorValue, append) {
         } else {
           appState.feedWorks = [];
           appState.nextCursor = "";
+          appState.nextPage = 0;
           appState.pendingRetry = "search";
           appState.hasCompletedSearch = false;
           renderError(response.error);
@@ -2952,14 +3042,23 @@ async function performSearch() {
     appState.feedWorks = [];
     appState.worksById = new Map();
     appState.nextCursor = "";
+    appState.nextPage = 0;
     appState.pendingRetry = "";
-    await requestFeedPage("*", false);
+    if (hasOpenAlexApiKey() === true) {
+      await requestFeedPage("*", 1, false);
+    } else {
+      await requestFeedPage(null, 1, false);
+    }
   }
 }
 
 function loadMoreResults() {
-  if (appState.activeTab !== "saved" && appState.isLoading === false && appState.nextCursor !== "" && appState.nextCursor !== null && appState.nextCursor !== undefined) {
-    requestFeedPage(appState.nextCursor, true);
+  if (appState.activeTab !== "saved" && appState.isLoading === false) {
+    if (appState.nextCursor !== "" && appState.nextCursor !== null && appState.nextCursor !== undefined) {
+      requestFeedPage(appState.nextCursor, 1, true);
+    } else if (appState.nextPage > 0) {
+      requestFeedPage(null, appState.nextPage, true);
+    }
   }
 }
 
@@ -3191,7 +3290,6 @@ function createLoadMoreObserver() {
 
 function init() {
   const elements = getElements();
-  let colorSchemeQuery = null;
 
   loadLocalState();
   restoreStateFromUrl();
@@ -3200,12 +3298,6 @@ function init() {
   renderPreferenceChips();
 
   elements.themeToggle.addEventListener("click", handleThemeToggle);
-  if (typeof window.matchMedia === "function") {
-    colorSchemeQuery = window.matchMedia("(prefers-color-scheme: dark)");
-    if (typeof colorSchemeQuery.addEventListener === "function") {
-      colorSchemeQuery.addEventListener("change", handleSystemThemeChange);
-    }
-  }
   elements.form.addEventListener("submit", handleSearch);
   elements.clearBtn.addEventListener("click", handleClear);
   elements.queryInput.addEventListener("input", handleQueryInput);
@@ -3260,6 +3352,7 @@ if (typeof module !== "undefined" && module.exports) {
     validateFromYear,
     getSortForTab,
     buildApiUrl,
+    getNextPage,
     getWorkLink,
     getOaInfo,
     formatAuthors,

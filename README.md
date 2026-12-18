@@ -1,13 +1,13 @@
-# OpenCC
+# OpenCSArticles
 
-OpenCC é um site minimalista para explorar artigos científicos de **Ciência da Computação** e seus subtemas, usando a API pública do [OpenAlex](https://openalex.org).
+OpenCSArticles é um site minimalista ([opencsarticles.vercel.app](https://opencsarticles.vercel.app/)) para explorar artigos científicos de **Ciência da Computação** e seus subtemas, usando a API pública do [OpenAlex](https://openalex.org).
 
 ## O que o projeto faz
 
 - Busca artigos por palavra-chave (com debounce e cancelamento de requisições antigas).
 - Filtra por subtemas de Ciência da Computação (IA, redes, visão computacional, engenharia de software, etc.).
 - Organiza o conteúdo em um feed dinâmico com abas **Para você**, **Recentes**, **Mais citados** e **Salvos**.
-- Carrega mais artigos por **cursor + scroll infinito**, com botão acessível “Carregar mais artigos” como alternativa.
+- Carrega mais artigos por paginação + scroll infinito, com botão acessível “Carregar mais artigos” como alternativa.
 - Permite escolher **temas preferidos**, que filtram e ranqueiam localmente o feed “Para você”; os temas são alterados pelo botão “Temas” no topo (ou pela própria conta, quando logado).
 - Salva artigos e marca artigos como lidos, com ações de compartilhar, exportar e importar a biblioteca em JSON.
 - Permite criar conta (e-mail e senha) para **sincronizar preferências, artigos salvos e lidos** entre dispositivos via Supabase, mantendo `localStorage` como fallback para quem não está logado.
@@ -17,7 +17,7 @@ OpenCC é um site minimalista para explorar artigos científicos de **Ciência d
 - Mostra uma **prévia do artigo** com o resumo científico quando disponível no OpenAlex, ao passar o mouse sobre o título ou pelo botão “Ver prévia”.
 - Mantém a busca sincronizada com a URL, permitindo compartilhar e recarregar a mesma consulta.
 - Possui estados de carregamento, erro com botão de nova tentativa e estado vazio com ação para limpar filtros.
-- Possui **modo noturno** com botão no cabeçalho, persistência em `localStorage` e detecção inicial do tema do sistema (`prefers-color-scheme`).
+- Possui **modo noturno** com botão no cabeçalho e persistência em `localStorage`; o tema claro é o padrão na primeira visita.
 
 ## Como executar
 
@@ -56,6 +56,7 @@ node --test tests
 ├── index.html          # Estrutura da página
 ├── styles.css          # Estilos (layout responsivo, temas claro e noturno)
 ├── app.js              # Integração com OpenAlex/Supabase, estado e renderização
+├── openalex-config.js  # Configuração pública opcional do OpenAlex (chave e mailto)
 ├── supabase-config.js  # URL e chave publishable pública do Supabase
 ├── supabase/
 │   └── migrations/
@@ -83,7 +84,7 @@ O projeto usa o Supabase para autenticação e banco Postgres, sem backend próp
 ### Feed dinâmico
 
 - **Abas de feed**: `Para você` (personalizado), `Recentes` (data de publicação), `Mais citados` (citações) e `Salvos` (biblioteca local).
-- **Cursor + scroll infinito**: em vez de paginação numerada, o feed usa `cursor` do OpenAlex, acumulando resultados e evitando o limite de 10.000 itens da paginação por página. O `IntersectionObserver` dispara novas páginas automaticamente e o botão “Carregar mais artigos” funciona como fallback acessível.
+- **Paginação + scroll infinito**: sem chave de API, o feed usa paginação básica do OpenAlex (`page`) até o limite de 10.000 resultados, funcionando por padrão sem configuração. Com uma chave gratuita em `openalex-config.js`, passa a usar `cursor` (permitindo passar de 10.000 resultados) e aproveita o orçamento diário maior da chave. O `IntersectionObserver` dispara novas páginas automaticamente e o botão “Carregar mais artigos” funciona como fallback acessível.
 - **Ranking local do “Para você”**: combina afinidade com temas preferidos, recência, citações (escala logarítmica), acesso aberto e desempate por citações.
 - **Temas preferidos**: chips de subtemas de Ciência da Computação persistidos em `localStorage` e sincronizados na conta; quando há preferências e nenhuma categoria manual selecionada, a consulta usa os subcampos escolhidos com OR.
 - **Salvar e lido**: botões nos cards com atualização otimista, estado visual e persistência local + Supabase; abrir links ou expandir a prévia marca o artigo como lido.
@@ -105,9 +106,9 @@ O projeto usa o Supabase para autenticação e banco Postgres, sem backend próp
 
 - **URL sincronizada**: parâmetros `q`, `subfield`, `tab`, `from` e `oa` são gravados na URL via `history.replaceState` e restaurados ao carregar ou recarregar a página.
 - **Atualização sem apagar resultados**: na primeira busca aparece o skeleton; nas buscas seguintes os resultados anteriores ficam visíveis com opacidade reduzida e `aria-busy`, evitando “pisca-pisca”.
-- **Mensagens de erro mais específicas**: diferencia HTTP 400, 429, 5xx, timeout e falha de conexão.
+- **Mensagens de erro mais específicas**: diferencia HTTP 400, 401, 429 (incluindo limite diário do OpenAlex), 5xx, timeout e falha de conexão.
 - **Estado vazio acionável**: inclui botão “Limpar filtros”.
-- **Polite pool do OpenAlex**: basta preencher a constante `OPENALEX_MAILTO` no topo de `app.js` para enviar o parâmetro `mailto` e entrar no polite pool da API.
+- **Polite pool do OpenAlex**: preencha `mailto` em `openalex-config.js` para enviar o parâmetro `mailto` e entrar no polite pool da API.
 
 ### Prévia dos artigos
 
@@ -157,12 +158,14 @@ O projeto é um site estático puro (sem build e sem dependências de runtime). 
 
 Se quiser usar outra instância do Supabase, basta editar `supabase-config.js` antes do deploy.
 
+A chave de API do OpenAlex é **opcional**: sem ela, o site funciona com paginação básica e o orçamento gratuito compartilhado do OpenAlex. Para aumentar o limite diário e liberar cursor paging, crie uma chave gratuita em <https://openalex.org/settings/api-key> e preencha `apiKey` em `openalex-config.js`. Como o site é estático, essa chave fica visível no frontend; use uma chave própria e rotacione-a se necessário.
+
 ### Configuração do Supabase Auth para produção
 
 No dashboard do Supabase, em **Authentication → URL Configuration**:
 
-- **Site URL**: `https://<seu-projeto>.vercel.app`
-- **Redirect URLs**: adicione `https://<seu-projeto>.vercel.app/**` (e `http://localhost:8000/**` para desenvolvimento local).
+- **Site URL**: `https://opencsarticles.vercel.app`
+- **Redirect URLs**: adicione `https://opencsarticles.vercel.app/**` (e `http://localhost:8000/**` para desenvolvimento local).
 
 Isso é necessário porque o cadastro usa confirmação por e-mail e o link enviado redireciona de volta para o site.
 
@@ -170,7 +173,7 @@ Isso é necessário porque o cadastro usa confirmação por e-mail e o link envi
 
 - O OpenAlex possui limites de uso para requisições sem chave de API. Para uso mais intenso, consulte: https://openalex.org/settings/api
 - Não há backend próprio: o frontend consulta o OpenAlex diretamente e usa o Supabase (Auth + PostgREST com RLS) para contas. Por isso a chave publishable fica no frontend; a segurança dos dados depende das políticas RLS.
-- O feed usa paginação por cursor do OpenAlex; o botão/scroll infinito carrega os próximos lotes até o fim dos resultados.
+- O feed usa paginação por cursor quando há chave do OpenAlex e paginação básica por página sem chave (limitada a 10.000 resultados pelo OpenAlex).
 - A sincronização com a URL usa `replaceState`, priorizando links compartilháveis e recarregamento; não cria uma entrada de histórico para cada busca.
 - Salvos, lidos e temas preferidos usam `localStorage` como cópia/fallback local e são sincronizados na conta quando há login.
 - Novas contas exigem confirmação de e-mail por padrão no Supabase; o usuário só terá sessão após clicar no link de confirmação (a menos que a confirmação automática seja habilitada no dashboard).

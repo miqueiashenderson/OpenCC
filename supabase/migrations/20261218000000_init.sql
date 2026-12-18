@@ -1,4 +1,4 @@
--- OpenCC: preferências, artigos salvos e artigos lidos por usuário
+-- OpenCSArticles: preferências, artigos salvos e artigos lidos por usuário
 -- Execute com psql ou no SQL Editor do Supabase.
 
 create table if not exists public.user_preferences (

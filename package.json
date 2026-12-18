@@ -1,5 +1,5 @@
 {
-  "name": "opencc",
+  "name": "opencsarticles",
   "version": "1.0.0",
   "private": true,
   "description": "Explorador minimalista de artigos científicos de Ciência da Computação via OpenAlex.",

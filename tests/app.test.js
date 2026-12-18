@@ -178,6 +178,32 @@ test("configuração de subcampo manual tem prioridade sobre preferências", fun
   assert.equal(parsed.searchParams.get("filter"), "primary_topic.subfield.id:subfields/1705");
 });
 
+test("buildApiUrl usa chave e mailto quando configurados", function () {
+  const url = core.buildApiUrl({
+    query: "",
+    subfield: "",
+    sort: "publication_date:desc",
+    fromYear: "",
+    oaOnly: false,
+    cursor: "*",
+    preferredSubfields: []
+  }, {
+    apiKey: "chave-teste",
+    mailto: "contato@example.com"
+  });
+  const parsed = new URL(url);
+  assert.equal(parsed.searchParams.get("api_key"), "chave-teste");
+  assert.equal(parsed.searchParams.get("mailto"), "contato@example.com");
+});
+
+test("getNextPage avança até o limite de 10.000 resultados", function () {
+  assert.equal(core.getNextPage(1, 25, 10), 2);
+  assert.equal(core.getNextPage(2, 25, 10), 3);
+  assert.equal(core.getNextPage(3, 25, 10), 0);
+  assert.equal(core.getNextPage(1000, 50000, 10), 0);
+  assert.equal(core.getNextPage(1, 25, 0), 0);
+});
+
 test("getSubfieldNumericId extrai o identificador numérico do subcampo", function () {
   assert.equal(core.getSubfieldNumericId("subfields/1702"), "1702");
   assert.equal(core.getSubfieldNumericId("https://openalex.org/subfields/1712"), "1712");
