@@ -624,30 +624,35 @@ test("buildAuthorsHtml gera botões clicáveis e escapa o nome do autor", functi
   assert.match(html, /data-author-id=""/);
 });
 
-test("splitWorksByDate separa artigos sem data de publicação", function () {
+test("splitWorksByPublicationState separa publicados, embargo e sem data", function () {
   const works = [
     { display_name: "Com data", publication_date: "2025-01-01" },
-    { display_name: "Sem data", publication_year: null },
-    { display_name: "Outro com data", publication_date: "2024-05-05" }
+    { display_name: "Em embargo", publication_date: String(new Date().getFullYear() + 1) + "-01-01" },
+    { display_name: "Sem data", publication_year: null }
   ];
-  const split = core.splitWorksByDate(works);
+  const split = core.splitWorksByPublicationState(works);
 
-  assert.equal(split.published.length, 2);
+  assert.equal(split.published.length, 1);
+  assert.equal(split.embargo.length, 1);
   assert.equal(split.unpublished.length, 1);
+  assert.equal(split.published[0].display_name, "Com data");
+  assert.equal(split.embargo[0].display_name, "Em embargo");
   assert.equal(split.unpublished[0].display_name, "Sem data");
   assert.equal(works[0].display_name, "Com data");
 });
 
-test("buildWorksHtmlWithDateSplit coloca os artigos sem data em seção separada", function () {
+test("buildWorksHtmlWithStateSplit coloca embargo e sem data em seções separadas", function () {
   const works = [
     { display_name: "Com data", publication_date: "2025-01-01", id: "https://openalex.org/W1" },
+    { display_name: "Em embargo", publication_date: String(new Date().getFullYear() + 1) + "-01-01", id: "https://openalex.org/W2" },
     { display_name: "Sem data", id: "https://arxiv.org/abs/2611.00001" }
   ];
-  const html = core.buildWorksHtmlWithDateSplit(works, 0);
+  const html = core.buildWorksHtmlWithStateSplit(works, 0);
 
-  assert.ok(html.indexOf("Sem data de publicação") >= 0);
-  assert.ok(html.indexOf("unpublished-section") >= 0);
   assert.ok(html.indexOf("Com data") >= 0);
-  assert.ok(html.indexOf("Sem data") >= 0);
-  assert.ok(html.indexOf("Com data") < html.indexOf("Sem data de publicação"));
+  assert.ok(html.indexOf("Em embargo") >= 0);
+  assert.ok(html.indexOf("Sem data de publicação") >= 0);
+  assert.ok(html.indexOf("publication-section") >= 0);
+  assert.ok(html.indexOf("Com data") < html.indexOf("Em embargo"));
+  assert.ok(html.indexOf("Em embargo") < html.indexOf("Sem data de publicação"));
 });

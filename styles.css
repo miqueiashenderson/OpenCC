@@ -1087,7 +1087,7 @@ html[data-theme="dark"] .theme-icon-sun {
 }
 
 /* Result card */
-.unpublished-section {
+.publication-section {
   margin-top: 24px;
   padding: 14px 16px;
   background: var(--surface-soft);
@@ -1095,7 +1095,7 @@ html[data-theme="dark"] .theme-icon-sun {
   border-radius: 14px;
 }
 
-.unpublished-section-title {
+.publication-section-title {
   margin: 0 0 10px;
   font-size: 0.95rem;
   color: var(--ink-muted);

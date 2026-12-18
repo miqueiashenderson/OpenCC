@@ -2728,36 +2728,67 @@ function renderSavedEmpty() {
     "</div>";
 }
 
-function splitWorksByDate(works) {
+function getTodayText() {
+  const now = new Date();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return String(now.getFullYear()) + "-" + month + "-" + day;
+}
+
+function getWorkPublicationState(work) {
+  const date = getWorkSortDate(work);
+
+  if (date === "") {
+    return "sem-data";
+  }
+
+  if (date > getTodayText()) {
+    return "embargo";
+  }
+
+  return "publicado";
+}
+
+function splitWorksByPublicationState(works) {
   let published = [];
+  let embargo = [];
   let unpublished = [];
   let index = 0;
 
   while (index < works.length) {
-    if (getWorkSortDate(works[index]) === "") {
-      unpublished.push(works[index]);
-    } else {
+    const state = getWorkPublicationState(works[index]);
+
+    if (state === "publicado") {
       published.push(works[index]);
+    } else if (state === "embargo") {
+      embargo.push(works[index]);
+    } else {
+      unpublished.push(works[index]);
     }
     index = index + 1;
   }
 
-  return { published: published, unpublished: unpublished };
+  return { published: published, embargo: embargo, unpublished: unpublished };
 }
 
-function buildUnpublishedSection() {
-  return '<section class="unpublished-section" aria-label="Sem data de publicação">' +
-    '<h4 class="unpublished-section-title">Sem data de publicação</h4>' +
+function buildPublicationSectionHtml(label, ariaLabel) {
+  return '<section class="publication-section" aria-label="' + ariaLabel + '">' +
+    '<h4 class="publication-section-title">' + label + "</h4>" +
   "</section>";
 }
 
-function buildWorksHtmlWithDateSplit(works, startIndex) {
-  const split = splitWorksByDate(works);
+function buildWorksHtmlWithStateSplit(works, startIndex) {
+  const split = splitWorksByPublicationState(works);
   let html = buildWorkCardsHtml(split.published, startIndex);
 
+  if (split.embargo.length > 0) {
+    html = html + buildPublicationSectionHtml("Em embargo", "Artigos em embargo");
+    html = html + buildWorkCardsHtml(split.embargo, startIndex + split.published.length);
+  }
+
   if (split.unpublished.length > 0) {
-    html = html + buildUnpublishedSection();
-    html = html + buildWorkCardsHtml(split.unpublished, startIndex + split.published.length);
+    html = html + buildPublicationSectionHtml("Sem data de publicação", "Artigos sem data de publicação");
+    html = html + buildWorkCardsHtml(split.unpublished, startIndex + split.published.length + split.embargo.length);
   }
 
   return html;
@@ -2769,7 +2800,7 @@ function renderResults(works) {
   elements.statusBanner.className = "status-banner";
   elements.statusBanner.textContent = "";
   elements.resultsList.className = "results-list";
-  elements.resultsList.innerHTML = buildWorksHtmlWithDateSplit(works, 0);
+  elements.resultsList.innerHTML = buildWorksHtmlWithStateSplit(works, 0);
   observeOgImages();
 }
 
@@ -2777,7 +2808,7 @@ function appendResults(works, startIndex) {
   const elements = getElements();
 
   elements.resultsList.classList.remove("is-updating");
-  elements.resultsList.insertAdjacentHTML("beforeend", buildWorksHtmlWithDateSplit(works, startIndex));
+  elements.resultsList.insertAdjacentHTML("beforeend", buildWorksHtmlWithStateSplit(works, startIndex));
   observeOgImages();
 }
 
@@ -4636,8 +4667,8 @@ if (typeof module !== "undefined" && module.exports) {
     getWorkSortDate,
     sortMergedWorks,
     mergeWorks,
-    splitWorksByDate,
-    buildWorksHtmlWithDateSplit,
+    splitWorksByPublicationState,
+    buildWorksHtmlWithStateSplit,
     getMergedTotal,
     getWorkLink,
     getOaInfo,

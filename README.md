@@ -168,7 +168,7 @@ Detalhes da integração:
 - Paginação do arXiv por `start`/`max_results` (offset), em vez do `cursor` do OpenAlex.
 - Os campos Atom são convertidos para o mesmo formato de `work` usado pelos cards, incluindo resumo, autores, DOI, categoria principal e link do PDF.
 - O proxy cacheia a resposta por 24 horas e limita `max_results` a 2000, conforme recomendado pelo arXiv.
-- Artigos sem data de publicação definida (pré-publicação no arXiv, `publication_date` vazio/nulo no OpenAlex) são exibidos em uma seção separada **"Sem data de publicação"**, após as publicações.
+- Artigos são separados em seções: os **publicados** (com data de publicação até hoje) vêm primeiro, depois os **em embargo** (data de publicação futura) e por fim os **sem data de publicação** (pré-publicação no arXiv, `publication_date` vazio/nulo no OpenAlex).
 
 ### Autores clicáveis
 
