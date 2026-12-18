@@ -45,6 +45,8 @@ const COVER_STOPWORDS = [
   "para", "por", "sobre", "the", "to", "um", "uma", "using", "via", "with"
 ];
 
+const OG_IMAGE_CACHE_LIMIT = 60;
+
 const appState = {
   activeTab: "for-you",
   lastRequestId: 0,
@@ -62,6 +64,9 @@ const appState = {
   preferredSubfields: [],
   cache: new Map(),
   loadMoreObserver: null,
+  ogObserver: null,
+  ogImageByWorkId: new Map(),
+  ogPending: new Set(),
   toastTimerId: null,
   userId: "",
   userEmail: "",
@@ -1932,10 +1937,17 @@ function buildWorkCoverHtml(work, position) {
   let title = "";
   let yearValue = null;
   let positionNumber = 1;
+  let workId = "";
+  let articleUrl = "";
 
   if (work !== null && work !== undefined) {
     title = normalizeText(work.display_name);
     yearValue = work.publication_year;
+    workId = normalizeText(work.id);
+    articleUrl = sanitizeUrl(getWorkLink(work));
+    if (articleUrl === "") {
+      articleUrl = sanitizeUrl(work.id);
+    }
   }
   if (typeof position === "number" && position > 0) {
     positionNumber = position;
@@ -1946,14 +1958,23 @@ function buildWorkCoverHtml(work, position) {
     yearText = String(yearValue);
   }
 
+  let imageHtml = "";
+  if (articleUrl !== "" && workId !== "") {
+    imageHtml =
+      '<img class="result-thumb" data-og-work-id="' + escapeHtml(workId) + '" data-og-url="' + escapeHtml(articleUrl) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">';
+  }
+
   const html =
     '<div class="result-cover cover-tone-' + String(getCoverTone(work)) + '" aria-hidden="true">' +
-      '<div class="cover-top">' +
-        '<span class="cover-index">' + String(positionNumber).padStart(2, "0") + "</span>" +
-        '<span class="cover-code">' + escapeHtml(getSubfieldAbbreviation(work)) + "</span>" +
+      imageHtml +
+      '<div class="cover-art">' +
+        '<div class="cover-top">' +
+          '<span class="cover-index">' + String(positionNumber).padStart(2, "0") + "</span>" +
+          '<span class="cover-code">' + escapeHtml(getSubfieldAbbreviation(work)) + "</span>" +
+        "</div>" +
+        '<span class="cover-monogram">' + escapeHtml(getTitleInitials(title)) + "</span>" +
+        '<span class="cover-year">' + escapeHtml(yearText) + "</span>" +
       "</div>" +
-      '<span class="cover-monogram">' + escapeHtml(getTitleInitials(title)) + "</span>" +
-      '<span class="cover-year">' + escapeHtml(yearText) + "</span>" +
     "</div>";
 
   return html;
@@ -2129,6 +2150,129 @@ function buildWorkCardsHtml(works, startIndex) {
   return html;
 }
 
+function storeOgImage(workId, imageUrl) {
+  if (appState.ogImageByWorkId.size >= OG_IMAGE_CACHE_LIMIT && appState.ogImageByWorkId.has(workId) === false) {
+    const oldestKey = appState.ogImageByWorkId.keys().next().value;
+    if (oldestKey !== undefined) {
+      appState.ogImageByWorkId.delete(oldestKey);
+    }
+  }
+  appState.ogImageByWorkId.set(workId, imageUrl);
+}
+
+function applyOgImageToCards(workId, imageUrl) {
+  const elements = getElements();
+  const images = elements.resultsList.querySelectorAll("img[data-og-work-id]");
+  let index = 0;
+
+  while (index < images.length) {
+    const img = images[index];
+    if (img.getAttribute("data-og-work-id") === workId) {
+      img.onerror = function () {
+        img.classList.remove("is-loaded");
+        const cover = img.closest(".result-cover");
+        if (cover !== null) {
+          cover.classList.remove("has-image");
+        }
+      };
+      img.onload = function () {
+        img.classList.add("is-loaded");
+        const cover = img.closest(".result-cover");
+        if (cover !== null) {
+          cover.classList.add("has-image");
+        }
+      };
+      if (img.getAttribute("src") !== imageUrl) {
+        img.src = imageUrl;
+      }
+    }
+    index = index + 1;
+  }
+}
+
+async function fetchOgImageForWork(workId, articleUrl) {
+  let imageUrl = "";
+
+  if (workId !== "" && articleUrl !== "" && appState.ogPending.has(workId) === false) {
+    if (appState.ogImageByWorkId.has(workId) === true) {
+      imageUrl = appState.ogImageByWorkId.get(workId);
+      if (imageUrl !== "") {
+        applyOgImageToCards(workId, imageUrl);
+      }
+    } else {
+      appState.ogPending.add(workId);
+      try {
+        const endpoint = "https://api.microlink.io/?url=" + encodeURIComponent(articleUrl) + "&meta=false&screenshot=false&video=false&audio=false";
+        const response = await fetch(endpoint, { method: "GET", headers: { "Accept": "application/json" } });
+        if (response.ok === true) {
+          const payload = await response.json();
+          if (payload !== null && payload !== undefined && payload.status === "success" && payload.data !== null && payload.data !== undefined && payload.data.image !== null && payload.data.image !== undefined) {
+            const candidate = sanitizeUrl(payload.data.image.url);
+            if (candidate !== "") {
+              imageUrl = candidate;
+              storeOgImage(workId, imageUrl);
+              applyOgImageToCards(workId, imageUrl);
+            } else {
+              storeOgImage(workId, "");
+            }
+          } else {
+            storeOgImage(workId, "");
+          }
+        } else {
+          storeOgImage(workId, "");
+        }
+      } catch (error) {
+        storeOgImage(workId, "");
+      }
+      appState.ogPending.delete(workId);
+    }
+  }
+
+  return imageUrl;
+}
+
+function observeOgImages() {
+  const elements = getElements();
+  const images = elements.resultsList.querySelectorAll("img[data-og-work-id]");
+  let index = 0;
+
+  while (index < images.length) {
+    const img = images[index];
+    const workId = normalizeText(img.getAttribute("data-og-work-id"));
+    if (appState.ogImageByWorkId.has(workId) === true) {
+      const imageUrl = appState.ogImageByWorkId.get(workId);
+      if (imageUrl !== "") {
+        applyOgImageToCards(workId, imageUrl);
+      }
+    } else if (appState.ogObserver !== null) {
+      appState.ogObserver.observe(img);
+    } else {
+      const articleUrl = normalizeText(img.getAttribute("data-og-url"));
+      fetchOgImageForWork(workId, articleUrl);
+    }
+    index = index + 1;
+  }
+}
+
+function createOgObserver() {
+  if (typeof window !== "undefined" && "IntersectionObserver" in window) {
+    appState.ogObserver = new IntersectionObserver(function (entries) {
+      let index = 0;
+      while (index < entries.length) {
+        const entry = entries[index];
+        if (entry.isIntersecting === true) {
+          const img = entry.target;
+          const workId = normalizeText(img.getAttribute("data-og-work-id"));
+          const articleUrl = normalizeText(img.getAttribute("data-og-url"));
+          appState.ogObserver.unobserve(img);
+          fetchOgImageForWork(workId, articleUrl);
+        }
+        index = index + 1;
+      }
+    }, { rootMargin: "200px 0px" });
+  }
+}
+
 function renderLoading() {
   const elements = getElements();
   const skeletons = [];
@@ -2218,6 +2362,7 @@ function renderResults(works) {
   elements.statusBanner.textContent = "";
   elements.resultsList.className = "results-list";
   elements.resultsList.innerHTML = buildWorkCardsHtml(works, 0);
+  observeOgImages();
 }
 
 function appendResults(works, startIndex) {
@@ -2225,6 +2370,7 @@ function appendResults(works, startIndex) {
 
   elements.resultsList.classList.remove("is-updating");
   elements.resultsList.insertAdjacentHTML("beforeend", buildWorkCardsHtml(works, startIndex));
+  observeOgImages();
 }
 
 function updateMeta(meta) {
@@ -3483,6 +3629,7 @@ function init() {
   bindHintChips();
   bindFeedTabs();
   createLoadMoreObserver();
+  createOgObserver();
   performSearch();
   initAuth();
 }
