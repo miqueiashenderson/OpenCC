@@ -67,6 +67,8 @@ const appState = {
   ogObserver: null,
   ogImageByWorkId: new Map(),
   ogPending: new Set(),
+  lastActionKey: "",
+  lastActionTime: 0,
   toastTimerId: null,
   userId: "",
   userEmail: "",
@@ -3476,6 +3478,15 @@ function handleResultsListClick(event) {
 
     if (actionButton !== null) {
       const action = actionButton.getAttribute("data-action");
+      const actionKey = action + ":" + workId;
+      const now = Date.now();
+      let shouldHandle = true;
+      if (appState.lastActionKey === actionKey && now - appState.lastActionTime < 350) {
+        shouldHandle = false;
+      }
+      if (shouldHandle === true) {
+        appState.lastActionKey = actionKey;
+        appState.lastActionTime = now;
       if (action === "toggle-preview") {
         togglePreview(actionButton);
         if (workId !== "") {
@@ -3491,6 +3502,7 @@ function handleResultsListClick(event) {
         toggleReadWork(workId);
       } else if (action === "share-work") {
         shareWork(workId);
+      }
       }
     } else if (link !== null && workId !== "") {
       markWorkAsRead(workId);
