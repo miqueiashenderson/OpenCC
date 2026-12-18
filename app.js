@@ -303,7 +303,7 @@ function validateFromYear(value) {
 function getSortForTab(tab, query) {
   let result = "cited_by_count:desc";
 
-  if (tab === "recent") {
+  if (tab === "recent" || tab === "embargo") {
     result = "publication_date:desc";
   } else if (tab === "for-you") {
     if (query !== "") {
@@ -436,6 +436,12 @@ function buildApiUrl(formState, openAlexConfig) {
 
   if (formState.oaOnly === true) {
     filters.push("open_access.is_oa:true");
+  }
+
+  if (formState.tab === "embargo") {
+    filters.push("from_publication_date:" + getTomorrowText());
+  } else if (formState.tab === "recent" || formState.tab === "for-you") {
+    filters.push("to_publication_date:" + getTodayText());
   }
 
   if (formState.authorFilter !== null && formState.authorFilter !== undefined) {
@@ -2736,6 +2742,14 @@ function getTodayText() {
   return String(now.getFullYear()) + "-" + month + "-" + day;
 }
 
+function getTomorrowText() {
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const month = String(tomorrow.getMonth() + 1).padStart(2, "0");
+  const day = String(tomorrow.getDate()).padStart(2, "0");
+  return String(tomorrow.getFullYear()) + "-" + month + "-" + day;
+}
+
 function getWorkPublicationState(work) {
   const date = getWorkSortDate(work);
 
@@ -3484,6 +3498,11 @@ async function fetchMergedFeed(formState, signal) {
   let abortedError = "";
   const errors = [];
 
+  if (formState.tab === "embargo") {
+    // Submissões do arXiv têm sempre data passada; não há artigos futuros lá.
+    appState.mergedExhausted.arxiv = true;
+  }
+
   while (round < MERGED_MAX_ROUNDS && appState.mergedBuffer.length < PER_PAGE && hasUnfetchedSource() === true && abortedError === "") {
     const fetchOpenAlex = appState.mergedExhausted.openalex === false;
     const fetchArxiv = appState.mergedExhausted.arxiv === false;
@@ -3556,11 +3575,6 @@ async function fetchMergedFeed(formState, signal) {
         appState.mergedExhausted.arxiv = true;
         errors.push("arXiv: " + arxivResponse.error);
       }
-    }
-
-    if (formState.tab === "recent") {
-      openAlexWorks = filterPublishedWorks(openAlexWorks);
-      arxivWorks = filterPublishedWorks(arxivWorks);
     }
 
     addMergedWorks(openAlexWorks, arxivWorks);
@@ -4281,7 +4295,7 @@ async function requestFeedPage(cursorValue, pageValue, append) {
       if (response.ok === true) {
         let works = takeMergedWorks(PER_PAGE);
 
-        if (formState.tab === "recent") {
+        if (formState.tab === "recent" || formState.tab === "for-you") {
           works = filterPublishedWorks(works);
         } else if (formState.tab === "embargo") {
           works = works.filter(function (work) {

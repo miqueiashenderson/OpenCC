@@ -669,3 +669,29 @@ test("filterPublishedWorks mantém apenas artigos com data de publicação até 
   assert.equal(published.length, 1);
   assert.equal(published[0].display_name, "Publicado");
 });
+
+test("buildApiUrl limita a data por aba: publicados nas abas normais, futuros no embargo", function () {
+  const baseState = {
+    query: "",
+    subfield: "",
+    sort: "publication_date:desc",
+    fromYear: "",
+    oaOnly: false,
+    page: 1
+  };
+  const today = new Date();
+  const pad = function (value) { return String(value).padStart(2, "0"); };
+  const todayText = today.getFullYear() + "-" + pad(today.getMonth() + 1) + "-" + pad(today.getDate());
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const tomorrowText = tomorrow.getFullYear() + "-" + pad(tomorrow.getMonth() + 1) + "-" + pad(tomorrow.getDate());
+
+  const recent = new URL(core.buildApiUrl(Object.assign({}, baseState, { tab: "recent" }), { apiKey: "", mailto: "" }));
+  const forYou = new URL(core.buildApiUrl(Object.assign({}, baseState, { tab: "for-you" }), { apiKey: "", mailto: "" }));
+  const embargo = new URL(core.buildApiUrl(Object.assign({}, baseState, { tab: "embargo" }), { apiKey: "", mailto: "" }));
+
+  assert.match(recent.searchParams.get("filter"), new RegExp("to_publication_date:" + todayText));
+  assert.match(forYou.searchParams.get("filter"), new RegExp("to_publication_date:" + todayText));
+  assert.match(embargo.searchParams.get("filter"), new RegExp("from_publication_date:" + tomorrowText));
+  assert.equal(core.getSortForTab("embargo", ""), "publication_date:desc");
+});
