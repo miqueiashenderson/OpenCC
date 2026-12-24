@@ -695,3 +695,21 @@ test("buildApiUrl limita a data por aba: publicados nas abas normais, futuros no
   assert.match(embargo.searchParams.get("filter"), new RegExp("from_publication_date:" + tomorrowText));
   assert.equal(core.getSortForTab("embargo", ""), "publication_date:desc");
 });
+
+test("mergeWorkGroups mescla N fontes e deduplica por DOI", function () {
+  const a = { id: "https://openalex.org/W1", doi: "https://doi.org/10.1/a", display_name: "A", publication_date: "2024-01-01" };
+  const b = { id: "https://example.com/b", doi: "https://doi.org/10.1/b", display_name: "B", publication_date: "2023-01-01" };
+  const c = { id: "https://example.com/c", doi: "https://doi.org/10.1/a", display_name: "A duplicado", publication_date: "2024-01-01" };
+  const seen = new Set();
+
+  const merged = core.mergeWorkGroups([[a], [b], [c]], seen);
+
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].id, "https://openalex.org/W1");
+  assert.equal(merged[1].id, "https://example.com/b");
+});
+
+test("buildAbstractText aceita resumo em texto simples", function () {
+  const text = core.buildAbstractText("  Um resumo simples.  ");
+  assert.equal(text, "Um resumo simples.");
+});

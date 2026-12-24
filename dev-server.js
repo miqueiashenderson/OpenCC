@@ -1,9 +1,13 @@
-// Servidor de desenvolvimento: serve os arquivos estáticos e expõe /api/arxiv,
-// emulando a função Vercel em api/arxiv.js.
+// Servidor de desenvolvimento: serve os arquivos estáticos e expõe os proxies
+// locais, emulando as funções Vercel em api/*.js.
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const arxivHandler = require("./api/arxiv.js");
+
+const API_HANDLERS = {
+  "/api/arxiv": arxivHandler
+};
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT || 8000);
@@ -15,7 +19,7 @@ const CONTENT_TYPES = {
   ".svg": "image/svg+xml"
 };
 
-function serveArxiv(request, response, url) {
+function serveApi(handler, request, response, url) {
   const query = {};
   url.searchParams.forEach(function (value, key) {
     query[key] = value;
@@ -37,7 +41,7 @@ function serveArxiv(request, response, url) {
     }
   };
 
-  arxivHandler({ method: request.method, query: query }, proxyResponse);
+  handler({ method: request.method, query: query }, proxyResponse);
 }
 
 function serveStatic(response, pathname) {
@@ -64,9 +68,10 @@ function serveStatic(response, pathname) {
 
 http.createServer(function (request, response) {
   const url = new URL(request.url, "http://localhost");
+  const handler = API_HANDLERS[url.pathname];
 
-  if (url.pathname === "/api/arxiv") {
-    serveArxiv(request, response, url);
+  if (handler !== undefined) {
+    serveApi(handler, request, response, url);
   } else {
     serveStatic(response, url.pathname);
   }

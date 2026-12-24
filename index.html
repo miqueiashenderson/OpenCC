@@ -122,12 +122,26 @@
               <span class="field-error" id="from-year-error" role="alert"></span>
             </label>
 
+            <label class="field filter-institution" for="institution-input">
+              <span class="field-label">Instituição</span>
+              <input id="institution-input" class="input" type="text" placeholder="ex.: UFPB, USP, MIT">
+            </label>
+
             <label class="field field-toggle filter-access" for="oa-only">
               <span class="field-label">Acesso</span>
               <span class="toggle-wrap">
                 <input id="oa-only" type="checkbox" class="toggle-input">
                 <span class="toggle-ui" aria-hidden="true"></span>
                 <span class="toggle-text">Somente acesso aberto</span>
+              </span>
+            </label>
+
+            <label class="field field-toggle filter-country" for="br-only">
+              <span class="field-label">País</span>
+              <span class="toggle-wrap">
+                <input id="br-only" type="checkbox" class="toggle-input">
+                <span class="toggle-ui" aria-hidden="true"></span>
+                <span class="toggle-text">Somente Brasil</span>
               </span>
             </label>
 
@@ -157,6 +171,17 @@
             <p class="section-kicker">Para você</p>
             <p class="preferences-text" id="preferences-status">Abra “Temas” no topo para escolher assuntos e personalizar o feed.</p>
           </div>
+        </div>
+      </section>
+
+      <section class="sources-panel" id="sources-panel" aria-label="Fontes de busca">
+        <div class="sources-panel-head">
+          <p class="section-kicker">Fontes</p>
+          <p class="sources-panel-text">Escolha onde pesquisar.</p>
+        </div>
+        <div class="sources-chips" id="source-chips">
+          <label class="source-chip"><input type="checkbox" data-source-toggle="openalex" checked> OpenAlex</label>
+          <label class="source-chip"><input type="checkbox" data-source-toggle="arxiv" checked> arXiv</label>
         </div>
       </section>
 
